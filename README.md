@@ -72,7 +72,7 @@ A comprehensive Tor anonymization and darkweb OSINT tool designed for legitimate
 
 ### Quick Install
 ```bash
-git clone https://github.com/mjolnir-security/thorion.git
+git clone https://github.com/mjolnirsecurity/thorion.git
 cd thorion
 sudo bash install.sh
 ```
