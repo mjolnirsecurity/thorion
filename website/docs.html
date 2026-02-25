@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Documentation - Thorion</title>
+    <meta name="description" content="Thorion documentation: CLI reference, interactive mode, OSINT workflow, and configuration.">
+    <link rel="stylesheet" href="assets/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<header class="navbar">
+    <div class="container">
+        <a href="index.html" class="logo">THORION <span>v1.0</span></a>
+        <button class="hamburger" onclick="document.querySelector('.navbar nav').classList.toggle('open')" aria-label="Menu">
+            <span></span><span></span><span></span>
+        </button>
+        <nav>
+            <a href="index.html">Home</a>
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html" class="active">Documentation</a>
+            <a href="roadmap.html">Roadmap</a>
+        </nav>
+    </div>
+</header>
+
+<section style="padding-top: 8rem;">
+    <div class="container">
+        <h1 class="section-title">Documentation</h1>
+        <p class="section-subtitle">Complete reference for using Thorion.</p>
+    </div>
+</section>
+
+<!-- CLI Reference -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1.5rem;">CLI Reference</h2>
+
+        <table class="comparison-table">
+            <thead>
+                <tr>
+                    <th>Command</th>
+                    <th>Short</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>sudo thorion</code></td>
+                    <td></td>
+                    <td>Launch interactive mode (default when no args given)</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --interactive</code></td>
+                    <td><code>-i</code></td>
+                    <td>Launch interactive mode explicitly</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --start</code></td>
+                    <td><code>-s</code></td>
+                    <td>Start transparent proxy</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --start --country us</code></td>
+                    <td><code>-s -c us</code></td>
+                    <td>Start with exit nodes in a specific country</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --stop</code></td>
+                    <td><code>-x</code></td>
+                    <td>Stop proxy, flush iptables, restore network</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --status</code></td>
+                    <td></td>
+                    <td>Show Tor service, IP, DNS, IPv6, proxy status</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --new-identity</code></td>
+                    <td><code>-n</code></td>
+                    <td>Signal Tor to build a new circuit</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --check-onion &lt;url&gt;</code></td>
+                    <td></td>
+                    <td>Check accessibility of a .onion site</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --mac-random</code></td>
+                    <td></td>
+                    <td>Randomize MAC address on default interface</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --version</code></td>
+                    <td><code>-v</code></td>
+                    <td>Print version and exit</td>
+                </tr>
+                <tr>
+                    <td><code>sudo thorion --help</code></td>
+                    <td></td>
+                    <td>Show all available options</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- Interactive Mode -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Interactive Mode</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            The recommended way to use Thorion. Launch with <code>sudo thorion</code> or <code>sudo thorion -i</code>.
+            All features are accessible through a numbered menu.
+        </p>
+
+        <div class="code-block">
+<span style="color: var(--accent-cyan); font-weight: bold;">══════════════════════════════════</span>
+<span style="color: var(--accent-cyan); font-weight: bold;">        Thorion Menu</span>
+<span style="color: var(--accent-cyan); font-weight: bold;">══════════════════════════════════</span>
+
+ <span class="menu-key">[1]</span>  <span class="menu-label">Start Transparent Proxy</span>
+ <span class="menu-key">[2]</span>  <span class="menu-label">Stop Transparent Proxy</span>
+ <span class="menu-key">[3]</span>  <span class="menu-label">Check Status</span>
+ <span class="menu-key">[4]</span>  <span class="menu-label">Get New Identity (New Circuit)</span>
+ <span class="menu-key">[5]</span>  <span class="menu-label">Change Exit Country</span>
+ <span class="menu-key">[6]</span>  <span class="menu-label">Randomize MAC Address</span>
+ <span class="menu-key">[7]</span>  <span class="menu-label">Start Investigation Session</span>
+ <span class="menu-key">[8]</span>  <span class="menu-label">Check .onion Site Status</span>
+ <span class="menu-key">[9]</span>  <span class="menu-label">Search Darkweb (Ahmia)</span>
+<span class="menu-key">[10]</span>  <span class="menu-label">Run Leak Tests</span>
+<span class="menu-key">[11]</span>  <span class="menu-label">Generate Session Report</span>
+<span class="menu-key">[12]</span>  <span class="menu-label">Open Tor Browser</span>
+ <span class="menu-key">[0]</span>  <span class="menu-label">Exit</span></div>
+
+        <h3 style="font-size: 1.15rem; margin: 2rem 0 1rem;">Menu Options Explained</h3>
+
+        <table class="comparison-table">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Option</th>
+                    <th>What It Does</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>1</strong></td>
+                    <td>Start Transparent Proxy</td>
+                    <td>Backs up configs, writes torrc, sets up iptables rules, starts Tor, activates kill switch. Prompts for optional exit country.</td>
+                </tr>
+                <tr>
+                    <td><strong>2</strong></td>
+                    <td>Stop Transparent Proxy</td>
+                    <td>Flushes iptables, restores original torrc and resolv.conf, re-enables IPv6, restarts NetworkManager.</td>
+                </tr>
+                <tr>
+                    <td><strong>3</strong></td>
+                    <td>Check Status</td>
+                    <td>Shows a table with Tor service state, current public IP (via Tor Project API), DNS configuration, IPv6 status, and whether the transparent proxy is active.</td>
+                </tr>
+                <tr>
+                    <td><strong>4</strong></td>
+                    <td>Get New Identity</td>
+                    <td>Sends NEWNYM signal to Tor via ControlPort. Builds a fresh circuit with a new exit node and IP address.</td>
+                </tr>
+                <tr>
+                    <td><strong>5</strong></td>
+                    <td>Change Exit Country</td>
+                    <td>Lists all 18 supported country codes. Rewrites torrc with <code>ExitNodes {cc}</code> and <code>StrictNodes 1</code>, then restarts Tor.</td>
+                </tr>
+                <tr>
+                    <td><strong>6</strong></td>
+                    <td>Randomize MAC Address</td>
+                    <td>Generates a locally administered unicast MAC, brings the default interface down, applies the new MAC, brings it back up.</td>
+                </tr>
+                <tr>
+                    <td><strong>7</strong></td>
+                    <td>Start Investigation Session</td>
+                    <td>Creates a named session directory under <code>~/.thorion/sessions/</code> with metadata.json, session.log, evidence/ and screenshots/ subdirectories. Records initial IP.</td>
+                </tr>
+                <tr>
+                    <td><strong>8</strong></td>
+                    <td>Check .onion Site Status</td>
+                    <td>Connects to a .onion address via the SOCKS proxy. Reports HTTP status code, page title, and response time. Logs the visit to the active session.</td>
+                </tr>
+                <tr>
+                    <td><strong>9</strong></td>
+                    <td>Search Darkweb (Ahmia)</td>
+                    <td>Queries the Ahmia clearnet search API, extracts .onion URLs from results, displays them in a table. Logs the search to the active session.</td>
+                </tr>
+                <tr>
+                    <td><strong>10</strong></td>
+                    <td>Run Leak Tests</td>
+                    <td>Checks public IP via Tor Project API (confirms "IsTor" flag), reads resolv.conf for DNS servers, reads /proc/sys/net/ipv6 to confirm IPv6 is disabled.</td>
+                </tr>
+                <tr>
+                    <td><strong>11</strong></td>
+                    <td>Generate Session Report</td>
+                    <td>Writes a Markdown report to <code>~/.thorion/reports/</code> covering all visited sites, searches, collected evidence with SHA256 hashes, and IP/circuit history.</td>
+                </tr>
+                <tr>
+                    <td><strong>12</strong></td>
+                    <td>Open Tor Browser</td>
+                    <td>Auto-detects available browsers (Tor Browser, Firefox, Chromium) and launches the best option. Configures SOCKS proxy for non-Tor browsers.</td>
+                </tr>
+                <tr>
+                    <td><strong>0</strong></td>
+                    <td>Exit</td>
+                    <td>Ends any active session, optionally stops the transparent proxy, and exits cleanly.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- Investigation Workflow -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1.5rem;">OSINT Investigation Workflow</h2>
+
+        <div class="steps">
+            <div class="step">
+                <div class="step-number">1</div>
+                <div class="step-content">
+                    <h3>Start the Proxy</h3>
+                    <p>Launch Thorion and select <strong>[1] Start Transparent Proxy</strong>. Optionally choose an exit country. Then run <strong>[10] Run Leak Tests</strong> to verify your IP is behind Tor, DNS is pointing to 127.0.0.1, and IPv6 is disabled.</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">2</div>
+                <div class="step-content">
+                    <h3>Start an Investigation Session</h3>
+                    <p>Select <strong>[7] Start Investigation Session</strong> and provide a descriptive name (e.g., <code>case_2024_market_analysis</code>). From this point, all site visits, searches, and evidence collection are logged with timestamps.</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">3</div>
+                <div class="step-content">
+                    <h3>Conduct Research</h3>
+                    <p>Use <strong>[8]</strong> to probe specific .onion sites, <strong>[9]</strong> to search Ahmia for darkweb content, and <strong>[12]</strong> to open a browser for manual exploration. Use <strong>[4]</strong> between targets to get fresh Tor circuits.</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">4</div>
+                <div class="step-content">
+                    <h3>Generate Report</h3>
+                    <p>Select <strong>[11] Generate Session Report</strong>. The Markdown report is saved to <code>~/.thorion/reports/</code> and includes every visited site, search query, collected evidence file with its SHA256 hash, and all IP addresses used during the session.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Configuration -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Configuration</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            Configuration is stored in <code>~/.thorion/config.json</code> and is created automatically on first run.
+        </p>
+        <div class="code-block">{
+  <span style="color: var(--accent-cyan);">"tor_trans_port"</span>:       <span style="color: var(--accent-yellow);">9040</span>,
+  <span style="color: var(--accent-cyan);">"tor_dns_port"</span>:         <span style="color: var(--accent-yellow);">5353</span>,
+  <span style="color: var(--accent-cyan);">"tor_socks_port"</span>:       <span style="color: var(--accent-yellow);">9050</span>,
+  <span style="color: var(--accent-cyan);">"tor_control_port"</span>:     <span style="color: var(--accent-yellow);">9051</span>,
+  <span style="color: var(--accent-cyan);">"auto_mac_change"</span>:      <span style="color: var(--accent-purple);">false</span>,
+  <span style="color: var(--accent-cyan);">"auto_hostname_change"</span>: <span style="color: var(--accent-purple);">false</span>,
+  <span style="color: var(--accent-cyan);">"exit_country"</span>:         <span style="color: var(--accent-purple);">null</span>,
+  <span style="color: var(--accent-cyan);">"session_logging"</span>:      <span style="color: var(--accent-purple);">true</span>
+}</div>
+
+        <table class="comparison-table" style="margin-top: 2rem;">
+            <thead>
+                <tr>
+                    <th>Key</th>
+                    <th>Default</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr><td><code>tor_trans_port</code></td><td><code>9040</code></td><td>Tor TransPort for transparent proxy traffic redirection</td></tr>
+                <tr><td><code>tor_dns_port</code></td><td><code>5353</code></td><td>Tor DNSPort for resolving DNS through Tor</td></tr>
+                <tr><td><code>tor_socks_port</code></td><td><code>9050</code></td><td>Tor SOCKS5 proxy port used by OSINT modules</td></tr>
+                <tr><td><code>tor_control_port</code></td><td><code>9051</code></td><td>Tor ControlPort for circuit management (NEWNYM signal)</td></tr>
+                <tr><td><code>auto_mac_change</code></td><td><code>false</code></td><td>Automatically randomize MAC address when starting the proxy</td></tr>
+                <tr><td><code>auto_hostname_change</code></td><td><code>false</code></td><td>Automatically randomize system hostname when starting the proxy</td></tr>
+                <tr><td><code>exit_country</code></td><td><code>null</code></td><td>Default exit node country code (e.g., <code>"us"</code>, <code>"de"</code>). Null means no preference.</td></tr>
+                <tr><td><code>session_logging</code></td><td><code>true</code></td><td>Write activity entries to session.log during investigation sessions</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- Directory Structure -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Directory Structure</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            Thorion stores all user data under <code>~/.thorion/</code>. The directory is created automatically on first run.
+        </p>
+        <div class="code-block"><span class="tree-dir">~/.thorion/</span>
+<span class="tree-indent">├── </span><span class="tree-name">config.json</span>                        <span class="comment"># User configuration</span>
+<span class="tree-indent">│</span>
+<span class="tree-indent">├── </span><span class="tree-dir">sessions/</span>                           <span class="comment"># Investigation sessions</span>
+<span class="tree-indent">│   └── </span><span class="tree-dir">session_20240115_143022/</span>        <span class="comment"># One directory per session</span>
+<span class="tree-indent">│       ├── </span><span class="tree-name">metadata.json</span>              <span class="comment"># Session name, timestamps, site visits, searches</span>
+<span class="tree-indent">│       ├── </span><span class="tree-name">session.log</span>                <span class="comment"># Timestamped activity log</span>
+<span class="tree-indent">│       ├── </span><span class="tree-dir">evidence/</span>                  <span class="comment"># Collected evidence files</span>
+<span class="tree-indent">│       │   └── </span><span class="tree-name">manifest.json</span>          <span class="comment"># Evidence manifest with MD5/SHA1/SHA256 hashes</span>
+<span class="tree-indent">│       └── </span><span class="tree-dir">screenshots/</span>               <span class="comment"># Page screenshots (when browser capture is used)</span>
+<span class="tree-indent">│</span>
+<span class="tree-indent">├── </span><span class="tree-dir">reports/</span>                            <span class="comment"># Generated investigation reports</span>
+<span class="tree-indent">│   ├── </span><span class="tree-name">session_name_report.md</span>         <span class="comment"># Markdown format</span>
+<span class="tree-indent">│   ├── </span><span class="tree-name">report_20240115_180000.json</span>    <span class="comment"># JSON format (for tool integration)</span>
+<span class="tree-indent">│   └── </span><span class="tree-name">report_20240115_180000.html</span>    <span class="comment"># HTML format (with dark theme)</span>
+<span class="tree-indent">│</span>
+<span class="tree-indent">├── </span><span class="tree-dir">logs/</span>                              <span class="comment"># Application-level logs</span>
+<span class="tree-indent">│</span>
+<span class="tree-indent">├── </span><span class="tree-dir">crawls/</span>                            <span class="comment"># Crawler output data</span>
+<span class="tree-indent">│   └── </span><span class="tree-name">scan_20240115_150000.json</span>      <span class="comment"># JSON with all scanned sites and metadata</span>
+<span class="tree-indent">│</span>
+<span class="tree-indent">├── </span><span class="tree-name">torrc.backup</span>                       <span class="comment"># Original /etc/tor/torrc (backed up before modification)</span>
+<span class="tree-indent">└── </span><span class="tree-name">resolv.conf.backup</span>                 <span class="comment"># Original /etc/resolv.conf (backed up before modification)</span></div>
+
+        <div class="notice info" style="margin-top: 2rem;">
+            <h4>Backup Files</h4>
+            <p>
+                When you start the transparent proxy, Thorion backs up your original <code>/etc/tor/torrc</code> and <code>/etc/resolv.conf</code>
+                to <code>~/.thorion/</code>. When you stop the proxy, these backups are restored automatically. If something goes wrong,
+                you can manually copy them back.
+            </p>
+        </div>
+    </div>
+</section>
+
+<!-- Security Best Practices -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1.5rem;">Security Best Practices</h2>
+
+        <div class="features-grid" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));">
+            <div class="notice success">
+                <h4>Thorion Protects Against</h4>
+                <p>
+                    IP address exposure &bull;
+                    DNS leaks &bull;
+                    IPv6 leaks &bull;
+                    WebRTC leaks (with Tor Browser) &bull;
+                    Traffic analysis (transparent proxy)
+                </p>
+            </div>
+            <div class="notice" style="border-left-color: var(--accent-red);">
+                <h4>Thorion Does NOT Protect Against</h4>
+                <p>
+                    Browser fingerprinting (use Tor Browser) &bull;
+                    Timing attacks &bull;
+                    Malware on your system &bull;
+                    Compromised exit nodes &bull;
+                    User OPSEC failures
+                </p>
+            </div>
+        </div>
+
+        <div style="margin-top: 2rem;">
+            <h3 style="margin-bottom: 1rem;">Recommendations</h3>
+            <ol style="color: var(--text-secondary); line-height: 2.2; padding-left: 1.5rem;">
+                <li>Use <strong>Tor Browser</strong> for all web browsing while Thorion is active</li>
+                <li>Disable JavaScript on untrusted .onion sites</li>
+                <li>Use <strong>different Tor circuits</strong> for different investigations (option [4])</li>
+                <li>Never log into personal accounts during investigations</li>
+                <li>Always run <strong>leak tests</strong> (option [10]) before beginning work</li>
+                <li>Document everything using <strong>investigation sessions</strong> (option [7])</li>
+            </ol>
+        </div>
+    </div>
+</section>
+
+<!-- Tor Configuration Details -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">What Thorion Writes to torrc</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            When you start the transparent proxy, Thorion replaces <code>/etc/tor/torrc</code> with the following configuration.
+            Your original torrc is backed up first.
+        </p>
+        <div class="code-block"><span class="comment">## Thorion Transparent Proxy Configuration</span>
+
+VirtualAddrNetworkIPv4 10.192.0.0/10
+AutomapHostsOnResolve 1
+TransPort 9040 IsolateClientAddr IsolateClientProtocol IsolateDestAddr IsolateDestPort
+DNSPort 5353
+SocksPort 9050
+ControlPort 9051
+
+<span class="comment">## Security Settings</span>
+SafeSocks 1
+TestSocks 1
+WarnUnsafeSocks 1
+
+<span class="comment">## Circuit Settings</span>
+CircuitBuildTimeout 30
+LearnCircuitBuildTimeout 0
+MaxCircuitDirtiness 600
+NewCircuitPeriod 30
+
+<span class="comment">## Reduce disk writes</span>
+AvoidDiskWrites 1
+
+<span class="comment">## Exit Node Country (only if specified)</span>
+<span class="comment"># ExitNodes {us}</span>
+<span class="comment"># StrictNodes 1</span></div>
+    </div>
+</section>
+
+<!-- iptables Rules -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">iptables Rules</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            The transparent proxy works by configuring iptables to redirect traffic. Here's the rule chain:
+        </p>
+        <div class="code-block"><span class="comment"># 1. Flush all existing rules</span>
+iptables -F &amp;&amp; iptables -t nat -F &amp;&amp; iptables -t mangle -F &amp;&amp; iptables -X
+
+<span class="comment"># 2. Set default policies to DROP (kill switch)</span>
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP
+
+<span class="comment"># 3. Allow loopback and established connections</span>
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A OUTPUT -o lo -j ACCEPT
+iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+
+<span class="comment"># 4. Allow the Tor process itself to reach the network</span>
+iptables -A OUTPUT -m owner --uid-owner &lt;TOR_UID&gt; -j ACCEPT
+
+<span class="comment"># 5. Allow traffic to local networks (not routed through Tor)</span>
+iptables -A OUTPUT -d 127.0.0.0/8 -j ACCEPT
+iptables -A OUTPUT -d 10.0.0.0/8 -j ACCEPT
+iptables -A OUTPUT -d 172.16.0.0/12 -j ACCEPT
+iptables -A OUTPUT -d 192.168.0.0/16 -j ACCEPT
+
+<span class="comment"># 6. Redirect all DNS to Tor's DNSPort</span>
+iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 5353
+iptables -t nat -A OUTPUT -p tcp --dport 53 -j REDIRECT --to-ports 5353
+
+<span class="comment"># 7. Redirect all TCP to Tor's TransPort</span>
+iptables -t nat -A OUTPUT -p tcp --syn -j REDIRECT --to-ports 9040
+
+<span class="comment"># 8. Everything else is dropped by the default DROP policy</span></div>
+    </div>
+</section>
+
+<!-- Legal -->
+<section>
+    <div class="container">
+        <div class="notice" style="border-left-color: var(--accent-red);">
+            <h4>Legal Disclaimer</h4>
+            <p>
+                Thorion is designed for <strong>legitimate OSINT investigations, security research, and privacy protection</strong>.
+                Only use Thorion for lawful purposes. Always obtain proper authorization before investigating.
+                Comply with all applicable laws in your jurisdiction. The developers are not responsible for misuse.
+                Using Tor does not make illegal activities legal.
+            </p>
+        </div>
+    </div>
+</section>
+
+<footer class="footer">
+    <div class="container">
+        <div class="logo-text">THORION</div>
+        <div class="footer-links">
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Docs</a>
+            <a href="roadmap.html">Roadmap</a>
+        </div>
+        <p>A Mjolnir Security Tool. Built for legitimate OSINT investigations.</p>
+    </div>
+</footer>
+
+</body>
+</html>

@@ -23,16 +23,19 @@ from urllib.parse import urljoin, urlparse
 from dataclasses import dataclass, field, asdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import subprocess
+import sys as _sys
+
 try:
     import requests
 except ImportError:
-    os.system("pip3 install requests --break-system-packages -q")
+    subprocess.run([_sys.executable, '-m', 'pip', 'install', 'requests', '--break-system-packages', '-q'], check=True)
     import requests
 
 try:
     from bs4 import BeautifulSoup
 except ImportError:
-    os.system("pip3 install beautifulsoup4 --break-system-packages -q")
+    subprocess.run([_sys.executable, '-m', 'pip', 'install', 'beautifulsoup4', '--break-system-packages', '-q'], check=True)
     from bs4 import BeautifulSoup
 
 try:
@@ -40,7 +43,7 @@ try:
     from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
     from rich.table import Table
 except ImportError:
-    os.system("pip3 install rich --break-system-packages -q")
+    subprocess.run([_sys.executable, '-m', 'pip', 'install', 'rich', '--break-system-packages', '-q'], check=True)
     from rich.console import Console
     from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
     from rich.table import Table

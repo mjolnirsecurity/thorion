@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roadmap - Thorion</title>
+    <meta name="description" content="Thorion roadmap: upcoming features including Tyr integration, enhanced browser capture, and plugin architecture.">
+    <link rel="stylesheet" href="assets/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<header class="navbar">
+    <div class="container">
+        <a href="index.html" class="logo">THORION <span>v1.0</span></a>
+        <button class="hamburger" onclick="document.querySelector('.navbar nav').classList.toggle('open')" aria-label="Menu">
+            <span></span><span></span><span></span>
+        </button>
+        <nav>
+            <a href="index.html">Home</a>
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Documentation</a>
+            <a href="roadmap.html" class="active">Roadmap</a>
+        </nav>
+    </div>
+</header>
+
+<section style="padding-top: 8rem;">
+    <div class="container">
+        <h1 class="section-title">Roadmap</h1>
+        <p class="section-subtitle">What's coming next for Thorion.</p>
+    </div>
+</section>
+
+<!-- Current - v1.0 -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 0.5rem;">
+            <span class="tag tag-green">Released</span> v1.0 - Foundation
+        </h2>
+        <p style="color: var(--text-secondary); margin-bottom: 2rem;">The core framework is live.</p>
+
+        <div class="features-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
+            <div class="feature-card">
+                <h3>Transparent Proxy</h3>
+                <p>iptables-based transparent proxy with kill switch, DNS protection, IPv6 blocking.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Darkweb OSINT</h3>
+                <p>Multi-engine search, .onion scanning, crawling, IOC extraction.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Investigation Sessions</h3>
+                <p>Named sessions with logging, evidence hashing, and report generation.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Security Hardening</h3>
+                <p>MAC randomization, hostname randomization, leak testing, country selection.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Interactive Terminal</h3>
+                <p>Rich terminal UI with menus, tables, progress bars, and CLI mode.</p>
+            </div>
+            <div class="feature-card">
+                <h3>Browser Integration</h3>
+                <p>Launch Tor Browser or configured browsers directly from the interactive menu.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- v1.1 -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 0.5rem;">
+            <span class="tag tag-cyan">Next</span> v1.1 - Tyr Integration
+        </h2>
+        <p style="color: var(--text-secondary); margin-bottom: 2rem;">Connecting Thorion to the Mjolnir Labs ecosystem.</p>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128279;</div>
+            <div class="roadmap-content">
+                <h3>Tyr Platform Integration</h3>
+                <p>
+                    Sync investigation sessions, evidence, and reports to
+                    <a href="https://tyr.mjolnirlabs.com/" target="_blank" rel="noopener">Tyr by Mjolnir Labs</a>
+                    for centralized case management, team collaboration, and cross-tool investigation workflows.
+                    Tyr provides the web-based dashboard; Thorion provides the field collection.
+                </p>
+            </div>
+        </div>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128247;</div>
+            <div class="roadmap-content">
+                <h3>Enhanced Browser Capture</h3>
+                <p>Selenium/Playwright-based headless browser for full-page screenshots, JavaScript rendering, and DOM snapshot collection. Capture exactly what the investigator sees.</p>
+            </div>
+        </div>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128230;</div>
+            <div class="roadmap-content">
+                <h3>Evidence Export to Tyr</h3>
+                <p>One-click export of session data, evidence manifests, and reports to Tyr cases. Maintain chain of custody from field collection to case file.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- v1.2 -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 0.5rem;">
+            <span class="tag tag-purple">Planned</span> v1.2 - Extensibility
+        </h2>
+        <p style="color: var(--text-secondary); margin-bottom: 2rem;">Making Thorion a platform for custom OSINT modules.</p>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128268;</div>
+            <div class="roadmap-content">
+                <h3>Plugin Architecture</h3>
+                <p>Drop-in plugin system for custom OSINT modules. Write a Python class, place it in the plugins directory, and it appears in the interactive menu.</p>
+            </div>
+        </div>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128640;</div>
+            <div class="roadmap-content">
+                <h3>API Mode</h3>
+                <p>RESTful API server mode for integration with SOAR platforms, SIEM tools, and custom automation workflows.</p>
+            </div>
+        </div>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128202;</div>
+            <div class="roadmap-content">
+                <h3>Advanced Analytics</h3>
+                <p>Built-in analytics for crawl data: link graphs, content similarity, change detection across visits, and entity relationship mapping.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- v2.0 -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 0.5rem;">
+            <span class="tag tag-yellow">Future</span> v2.0 - Full Platform
+        </h2>
+        <p style="color: var(--text-secondary); margin-bottom: 2rem;">The long-term vision.</p>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#127760;</div>
+            <div class="roadmap-content">
+                <h3>Multi-Network Support</h3>
+                <p>Extend beyond Tor to I2P and Freenet for comprehensive darknet coverage.</p>
+            </div>
+        </div>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#129302;</div>
+            <div class="roadmap-content">
+                <h3>AI-Powered Analysis</h3>
+                <p>Machine learning models for content classification, language detection, and anomaly detection in crawled data.</p>
+            </div>
+        </div>
+
+        <div class="roadmap-item">
+            <div class="roadmap-icon">&#128101;</div>
+            <div class="roadmap-content">
+                <h3>Team Collaboration</h3>
+                <p>Multi-operator support via Tyr, with shared sessions, evidence pools, and real-time investigation coordination.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- CTA -->
+<section>
+    <div class="container" style="text-align: center; padding: 4rem 2rem;">
+        <h2 class="section-title">Want to Contribute?</h2>
+        <p class="section-subtitle">Thorion is open-source. Fork the repo, build a feature, and submit a pull request.</p>
+        <div class="btn-group">
+            <a href="install.html" class="btn btn-primary">Get Started</a>
+            <a href="https://tyr.mjolnirlabs.com/" class="btn btn-secondary" target="_blank" rel="noopener">Explore Tyr</a>
+        </div>
+    </div>
+</section>
+
+<footer class="footer">
+    <div class="container">
+        <div class="logo-text">THORION</div>
+        <div class="footer-links">
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Docs</a>
+            <a href="roadmap.html">Roadmap</a>
+        </div>
+        <p>A Mjolnir Security Tool. Built for legitimate OSINT investigations.</p>
+    </div>
+</footer>
+
+</body>
+</html>

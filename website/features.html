@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Features - Thorion</title>
+    <meta name="description" content="Explore Thorion's full feature set: transparent proxy, OSINT, evidence collection, and more.">
+    <link rel="stylesheet" href="assets/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<header class="navbar">
+    <div class="container">
+        <a href="index.html" class="logo">THORION <span>v1.0</span></a>
+        <button class="hamburger" onclick="document.querySelector('.navbar nav').classList.toggle('open')" aria-label="Menu">
+            <span></span><span></span><span></span>
+        </button>
+        <nav>
+            <a href="index.html">Home</a>
+            <a href="features.html" class="active">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Documentation</a>
+            <a href="roadmap.html">Roadmap</a>
+        </nav>
+    </div>
+</header>
+
+<section style="padding-top: 8rem;">
+    <div class="container">
+        <h1 class="section-title">Features</h1>
+        <p class="section-subtitle">A deep dive into everything Thorion offers for darkweb OSINT investigations.</p>
+    </div>
+</section>
+
+<!-- Transparent Proxy -->
+<section>
+    <div class="container">
+        <div class="two-col">
+            <div>
+                <span class="tag tag-cyan">Network</span>
+                <h2 style="font-size: 1.8rem; margin: 1rem 0;">Transparent Proxy</h2>
+                <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+                    Thorion configures iptables to redirect all outgoing TCP traffic through Tor's TransPort and all DNS
+                    queries through Tor's DNSPort. A strict kill switch drops any traffic that doesn't go through Tor.
+                </p>
+                <ul style="color: var(--text-secondary); list-style: none; line-height: 2.2;">
+                    <li><span class="check">&#10003;</span> All TCP traffic redirected through Tor</li>
+                    <li><span class="check">&#10003;</span> DNS queries forced through Tor DNSPort</li>
+                    <li><span class="check">&#10003;</span> Kill switch drops non-Tor traffic</li>
+                    <li><span class="check">&#10003;</span> IPv6 fully disabled to prevent leaks</li>
+                    <li><span class="check">&#10003;</span> ip6tables set to DROP all IPv6</li>
+                    <li><span class="check">&#10003;</span> Tor-over-Tor detection</li>
+                </ul>
+            </div>
+            <div>
+                <div class="code-block">
+<span class="comment"># Start transparent proxy</span>
+<span class="command">sudo thorion --start</span>
+
+<span class="comment"># Start with US exit nodes</span>
+<span class="command">sudo thorion --start</span> <span class="flag">--country us</span>
+
+<span class="comment"># Check for leaks</span>
+<span class="command">sudo thorion --status</span>
+
+<span class="comment"># Stop and restore normal network</span>
+<span class="command">sudo thorion --stop</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- OSINT -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <div class="two-col reverse">
+            <div>
+                <span class="tag tag-purple">Intelligence</span>
+                <h2 style="font-size: 1.8rem; margin: 1rem 0;">Darkweb OSINT</h2>
+                <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+                    Search multiple darkweb search engines simultaneously, scan .onion sites for metadata and technologies,
+                    crawl sites with configurable depth, and extract indicators of compromise automatically.
+                </p>
+                <ul style="color: var(--text-secondary); list-style: none; line-height: 2.2;">
+                    <li><span class="check">&#10003;</span> Multi-engine search (Ahmia, Torch, Haystak)</li>
+                    <li><span class="check">&#10003;</span> .onion site scanning with metadata extraction</li>
+                    <li><span class="check">&#10003;</span> Configurable-depth site crawling</li>
+                    <li><span class="check">&#10003;</span> Technology detection (WordPress, React, etc.)</li>
+                    <li><span class="check">&#10003;</span> IOC extraction (BTC, XMR, emails, IPs, hashes)</li>
+                    <li><span class="check">&#10003;</span> Content categorization</li>
+                </ul>
+            </div>
+            <div>
+                <div class="code-block">
+<span class="comment"># Interactive OSINT session</span>
+<span class="command">sudo thorion --interactive</span>
+
+<span class="comment"># Menu options:</span>
+[7] Start Investigation Session
+[8] Check .onion Site Status
+[9] Search Darkweb (Ahmia)
+
+<span class="comment"># Direct .onion check</span>
+<span class="command">sudo thorion --check-onion</span> <span class="flag">site.onion</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Evidence & Reports -->
+<section>
+    <div class="container">
+        <div class="two-col">
+            <div>
+                <span class="tag tag-green">Forensics</span>
+                <h2 style="font-size: 1.8rem; margin: 1rem 0;">Evidence Collection &amp; Reporting</h2>
+                <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+                    Every piece of evidence is automatically hashed (MD5, SHA1, SHA256) and logged with timestamps.
+                    Investigation sessions track all sites visited, searches performed, and circuits used.
+                </p>
+                <ul style="color: var(--text-secondary); list-style: none; line-height: 2.2;">
+                    <li><span class="check">&#10003;</span> SHA256 hashing of all evidence</li>
+                    <li><span class="check">&#10003;</span> Session logging with timestamps</li>
+                    <li><span class="check">&#10003;</span> Markdown report generation</li>
+                    <li><span class="check">&#10003;</span> JSON export for tool integration</li>
+                    <li><span class="check">&#10003;</span> HTML reports with dark theme</li>
+                    <li><span class="check">&#10003;</span> Evidence manifest with chain of custody</li>
+                </ul>
+            </div>
+            <div>
+                <div class="code-block">
+<span class="comment"># Session directory structure</span>
+~/.thorion/
+  sessions/
+    investigation_2024/
+      metadata.json
+      session.log
+      evidence/
+        manifest.json
+        page_capture.html
+      screenshots/
+  reports/
+    investigation_2024_report.md
+    investigation_2024_report.html
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Security Features -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 class="section-title">Security Features</h2>
+        <p class="section-subtitle">Built with operational security as the top priority.</p>
+
+        <div class="features-grid">
+            <div class="feature-card">
+                <div class="icon">&#128274;</div>
+                <h3>Kill Switch</h3>
+                <p>iptables OUTPUT policy set to DROP. Only Tor process and loopback traffic are allowed. If Tor dies, all traffic stops.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128225;</div>
+                <h3>DNS Protection</h3>
+                <p>resolv.conf overwritten to 127.0.0.1. All UDP/TCP port 53 traffic redirected to Tor DNSPort via iptables NAT rules.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128683;</div>
+                <h3>IPv6 Blocked</h3>
+                <p>Kernel sysctl disables IPv6 entirely. ip6tables policies set to DROP on INPUT, FORWARD, and OUTPUT chains.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128187;</div>
+                <h3>MAC Randomization</h3>
+                <p>Generate locally administered unicast MAC addresses. Interface brought down, MAC changed, then brought back up cleanly.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#127760;</div>
+                <h3>Hostname Randomization</h3>
+                <p>Change system hostname to random alphanumeric string to prevent hostname-based fingerprinting on local networks.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128270;</div>
+                <h3>Leak Testing</h3>
+                <p>Built-in tests check IP via Tor Project API, verify DNS configuration, and confirm IPv6 is disabled. Run before every session.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Exit Countries -->
+<section>
+    <div class="container">
+        <h2 class="section-title">18 Exit Countries</h2>
+        <p class="section-subtitle">Choose your exit node location. Switch countries without restarting the proxy.</p>
+
+        <div class="features-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>US</h3><p>United States</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>DE</h3><p>Germany</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>NL</h3><p>Netherlands</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>CH</h3><p>Switzerland</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>SE</h3><p>Sweden</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>NO</h3><p>Norway</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>FI</h3><p>Finland</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>CA</h3><p>Canada</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>GB</h3><p>United Kingdom</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>FR</h3><p>France</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>AT</h3><p>Austria</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>RO</h3><p>Romania</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>CZ</h3><p>Czech Republic</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>JP</h3><p>Japan</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>AU</h3><p>Australia</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>SG</h3><p>Singapore</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>BR</h3><p>Brazil</p>
+            </div>
+            <div class="feature-card" style="text-align: center; padding: 1.2rem;">
+                <h3>IS</h3><p>Iceland</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<footer class="footer">
+    <div class="container">
+        <div class="logo-text">THORION</div>
+        <div class="footer-links">
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Docs</a>
+            <a href="roadmap.html">Roadmap</a>
+        </div>
+        <p>A Mjolnir Security Tool. Built for legitimate OSINT investigations.</p>
+    </div>
+</footer>
+
+</body>
+</html>

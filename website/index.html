@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Thorion - Advanced Tor OSINT Investigation Framework</title>
+    <meta name="description" content="Thorion is a comprehensive Tor anonymization and darkweb OSINT tool designed for legitimate security investigations.">
+    <link rel="stylesheet" href="assets/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<!-- Navbar -->
+<header class="navbar">
+    <div class="container">
+        <a href="index.html" class="logo">THORION <span>v1.0</span></a>
+        <button class="hamburger" onclick="document.querySelector('.navbar nav').classList.toggle('open')" aria-label="Menu">
+            <span></span><span></span><span></span>
+        </button>
+        <nav>
+            <a href="index.html" class="active">Home</a>
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Documentation</a>
+            <a href="roadmap.html">Roadmap</a>
+        </nav>
+    </div>
+</header>
+
+<!-- Hero -->
+<section class="hero">
+    <div class="hero-content">
+        <div class="ascii-art">
+████████╗██╗  ██╗ ██████╗ ██████╗ ██╗ ██████╗ ███╗   ██╗
+╚══██╔══╝██║  ██║██╔═══██╗██╔══██╗██║██╔═══██╗████╗  ██║
+   ██║   ███████║██║   ██║██████╔╝██║██║   ██║██╔██╗ ██║
+   ██║   ██╔══██║██║   ██║██╔══██╗██║██║   ██║██║╚██╗██║
+   ██║   ██║  ██║╚██████╔╝██║  ██║██║╚██████╔╝██║ ╚████║
+   ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚═╝ ╚═════╝ ╚═╝  ╚═══╝
+        </div>
+        <h1>Darkweb OSINT,<br>Redefined.</h1>
+        <p class="subtitle">
+            The advanced Tor OSINT investigation framework that combines transparent proxy routing,
+            darkweb intelligence gathering, and forensic evidence collection in one powerful tool.
+        </p>
+        <div class="btn-group">
+            <a href="install.html" class="btn btn-primary">Get Started</a>
+            <a href="features.html" class="btn btn-secondary">Explore Features</a>
+        </div>
+    </div>
+</section>
+
+<!-- Stats -->
+<section>
+    <div class="container">
+        <div class="stats-row">
+            <div class="stat-box">
+                <div class="number">12+</div>
+                <div class="label">Investigation Tools</div>
+            </div>
+            <div class="stat-box">
+                <div class="number">18</div>
+                <div class="label">Exit Countries</div>
+            </div>
+            <div class="stat-box">
+                <div class="number">3</div>
+                <div class="label">Report Formats</div>
+            </div>
+            <div class="stat-box">
+                <div class="number">100%</div>
+                <div class="label">Open Source</div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Core Capabilities -->
+<section>
+    <div class="container">
+        <h2 class="section-title">Core Capabilities</h2>
+        <p class="section-subtitle">Everything you need for professional darkweb investigations, in a single framework.</p>
+
+        <div class="features-grid">
+            <div class="feature-card">
+                <div class="icon">&#128274;</div>
+                <h3>Transparent Proxy</h3>
+                <p>Route all system traffic through Tor with iptables-based transparent proxy. Full kill switch drops non-Tor traffic automatically.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128269;</div>
+                <h3>Darkweb OSINT</h3>
+                <p>Search Ahmia, Torch, and Haystak. Scan .onion sites, extract metadata, crawl with configurable depth, and collect IOCs.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128196;</div>
+                <h3>Evidence Collection</h3>
+                <p>Hash and document all findings with SHA256 for forensic integrity. Generate reports in Markdown, JSON, or HTML.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128737;</div>
+                <h3>Leak Prevention</h3>
+                <p>IPv6 disabled, DNS forced through Tor, MAC randomization, and hostname randomization. Comprehensive leak testing built in.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#127758;</div>
+                <h3>Country Selection</h3>
+                <p>Choose exit nodes from 18 countries. Switch countries on the fly without restarting the proxy.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128187;</div>
+                <h3>Interactive Terminal</h3>
+                <p>Rich terminal UI with intuitive menus, progress bars, and formatted tables. Also supports full CLI mode for scripting.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- How It Works -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 class="section-title">How It Works</h2>
+        <p class="section-subtitle">Get from zero to anonymous investigation in under a minute.</p>
+
+        <div class="steps">
+            <div class="step">
+                <div class="step-number">1</div>
+                <div class="step-content">
+                    <h3>Install Thorion</h3>
+                    <p>Clone the repo and run the installer. It handles Tor, iptables, and all dependencies automatically.</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">2</div>
+                <div class="step-content">
+                    <h3>Start Transparent Proxy</h3>
+                    <p>One command routes all traffic through Tor, disables IPv6, forces DNS through Tor, and activates the kill switch.</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">3</div>
+                <div class="step-content">
+                    <h3>Begin Investigation</h3>
+                    <p>Start a named session, scan .onion sites, search darkweb engines, extract IOCs, and collect hashed evidence.</p>
+                </div>
+            </div>
+            <div class="step">
+                <div class="step-number">4</div>
+                <div class="step-content">
+                    <h3>Generate Reports</h3>
+                    <p>Export your findings as Markdown, JSON, or HTML reports with full evidence manifests and hash chains.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Comparison -->
+<section>
+    <div class="container">
+        <h2 class="section-title">Beyond Simple Tor Routing</h2>
+        <p class="section-subtitle">Most Tor routing tools stop at the proxy. Thorion is a complete investigation platform.</p>
+
+        <table class="comparison-table">
+            <thead>
+                <tr>
+                    <th>Feature</th>
+                    <th>Thorion</th>
+                    <th>Typical Tor Routing Tools</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr><td>Transparent Proxy</td><td class="check">Yes</td><td class="check">Yes</td></tr>
+                <tr><td>IPv6 Leak Prevention</td><td class="check">Yes</td><td class="varies">Varies</td></tr>
+                <tr><td>DNS Leak Prevention</td><td class="check">Yes</td><td class="varies">Varies</td></tr>
+                <tr><td>Exit Country Selection</td><td class="check">Yes</td><td class="varies">Sometimes</td></tr>
+                <tr><td>MAC Randomization</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Darkweb OSINT Search</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>.onion Site Scanning</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Site Crawling</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>IOC Extraction</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Investigation Sessions</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Evidence Hashing</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Report Generation</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Interactive Terminal UI</td><td class="check">Yes</td><td class="cross">No</td></tr>
+                <tr><td>Browser Integration</td><td class="check">Yes</td><td class="cross">No</td></tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- CTA -->
+<section style="background: var(--bg-secondary);">
+    <div class="container" style="text-align: center; padding: 4rem 2rem;">
+        <h2 class="section-title">Ready to Investigate?</h2>
+        <p class="section-subtitle">Thorion is free, open-source, and built for professional OSINT operators.</p>
+        <div class="btn-group">
+            <a href="install.html" class="btn btn-primary">Install Thorion</a>
+            <a href="docs.html" class="btn btn-secondary">Read the Docs</a>
+        </div>
+    </div>
+</section>
+
+<!-- Footer -->
+<footer class="footer">
+    <div class="container">
+        <div class="logo-text">THORION</div>
+        <div class="footer-links">
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Docs</a>
+            <a href="roadmap.html">Roadmap</a>
+        </div>
+        <p>A Mjolnir Security Tool. Built for legitimate OSINT investigations.</p>
+        <p style="margin-top: 0.5rem;">MIT License</p>
+    </div>
+</footer>
+
+</body>
+</html>

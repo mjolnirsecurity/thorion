@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Install - Thorion</title>
+    <meta name="description" content="Install Thorion on Kali, Debian, Ubuntu, Arch, or Fedora.">
+    <link rel="stylesheet" href="assets/style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<header class="navbar">
+    <div class="container">
+        <a href="index.html" class="logo">THORION <span>v1.0</span></a>
+        <button class="hamburger" onclick="document.querySelector('.navbar nav').classList.toggle('open')" aria-label="Menu">
+            <span></span><span></span><span></span>
+        </button>
+        <nav>
+            <a href="index.html">Home</a>
+            <a href="features.html">Features</a>
+            <a href="install.html" class="active">Install</a>
+            <a href="docs.html">Documentation</a>
+            <a href="roadmap.html">Roadmap</a>
+        </nav>
+    </div>
+</header>
+
+<section style="padding-top: 8rem;">
+    <div class="container">
+        <h1 class="section-title">Installation</h1>
+        <p class="section-subtitle">Get Thorion running in under a minute.</p>
+    </div>
+</section>
+
+<!-- Requirements -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1.5rem;">Requirements</h2>
+        <div class="features-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+            <div class="feature-card">
+                <h3>Operating System</h3>
+                <p>Linux (Kali, Debian, Ubuntu, Arch, Fedora, Parrot OS)</p>
+            </div>
+            <div class="feature-card">
+                <h3>Python</h3>
+                <p>Python 3.8 or higher</p>
+            </div>
+            <div class="feature-card">
+                <h3>Root Access</h3>
+                <p>Required for iptables and network configuration</p>
+            </div>
+            <div class="feature-card">
+                <h3>Tor</h3>
+                <p>Installed automatically by the installer</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Quick Install -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Quick Install</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            The installer detects your distribution, installs all dependencies, configures Tor, and creates the
+            <code>thorion</code> command.
+        </p>
+        <div class="code-block">
+<span class="command">git clone</span> https://github.com/mjolnirsecurity/thorion.git
+<span class="command">cd</span> thorion
+<span class="command">sudo bash</span> install.sh
+        </div>
+
+        <div class="notice success" style="margin-top: 2rem;">
+            <h4>What the installer does:</h4>
+            <p>
+                1. Detects your Linux distribution<br>
+                2. Installs system packages: <code>tor</code>, <code>iptables</code>, <code>python3</code>, <code>python3-pip</code><br>
+                3. Installs Python packages: <code>rich</code>, <code>requests</code>, <code>stem</code>, <code>beautifulsoup4</code>, <code>PySocks</code><br>
+                4. Copies Thorion to <code>/opt/thorion/</code><br>
+                5. Creates symlink at <code>/usr/local/bin/thorion</code><br>
+                6. Configures Tor ControlPort in <code>/etc/tor/torrc</code><br>
+                7. Creates config directory at <code>~/.thorion/</code>
+            </p>
+        </div>
+    </div>
+</section>
+
+<!-- Manual Install -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Manual Install</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+            If you prefer to install manually or need to customize the setup:
+        </p>
+
+        <h3 style="font-size: 1.1rem; margin-bottom: 0.5rem; color: var(--accent-cyan);">Debian / Ubuntu / Kali</h3>
+        <div class="code-block">
+<span class="comment"># Install system dependencies</span>
+<span class="command">sudo apt update</span> && <span class="command">sudo apt install</span> <span class="flag">-y</span> tor iptables python3 python3-pip
+
+<span class="comment"># Install Python dependencies</span>
+<span class="command">pip3 install</span> rich requests stem beautifulsoup4 PySocks
+
+<span class="comment"># Copy to /opt</span>
+<span class="command">sudo mkdir -p</span> /opt/thorion
+<span class="command">sudo cp -r</span> * /opt/thorion/
+<span class="command">sudo chmod +x</span> /opt/thorion/thorion.py
+
+<span class="comment"># Create symlink</span>
+<span class="command">sudo ln -s</span> /opt/thorion/thorion.py /usr/local/bin/thorion
+        </div>
+
+        <h3 style="font-size: 1.1rem; margin: 2rem 0 0.5rem; color: var(--accent-cyan);">Arch / Manjaro</h3>
+        <div class="code-block">
+<span class="command">sudo pacman -Sy</span> <span class="flag">--noconfirm</span> tor iptables python python-pip
+<span class="command">pip3 install</span> rich requests stem beautifulsoup4 PySocks
+        </div>
+
+        <h3 style="font-size: 1.1rem; margin: 2rem 0 0.5rem; color: var(--accent-cyan);">Fedora / CentOS / RHEL</h3>
+        <div class="code-block">
+<span class="command">sudo dnf install</span> <span class="flag">-y</span> tor iptables python3 python3-pip
+<span class="command">pip3 install</span> rich requests stem beautifulsoup4 PySocks
+        </div>
+    </div>
+</section>
+
+<!-- Verify -->
+<section style="background: var(--bg-secondary);">
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Verify Installation</h2>
+        <div class="code-block">
+<span class="comment"># Check version</span>
+<span class="command">sudo thorion</span> <span class="flag">--version</span>
+
+<span class="comment"># Run interactive mode</span>
+<span class="command">sudo thorion</span>
+
+<span class="comment"># Check status</span>
+<span class="command">sudo thorion</span> <span class="flag">--status</span>
+        </div>
+    </div>
+</section>
+
+<!-- Uninstall -->
+<section>
+    <div class="container">
+        <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Uninstall</h2>
+        <div class="code-block">
+<span class="command">sudo /opt/thorion/uninstall.sh</span>
+
+<span class="comment"># To also remove user data:</span>
+<span class="command">rm -rf</span> ~/.thorion
+        </div>
+    </div>
+</section>
+
+<footer class="footer">
+    <div class="container">
+        <div class="logo-text">THORION</div>
+        <div class="footer-links">
+            <a href="features.html">Features</a>
+            <a href="install.html">Install</a>
+            <a href="docs.html">Docs</a>
+            <a href="roadmap.html">Roadmap</a>
+        </div>
+        <p>A Mjolnir Security Tool. Built for legitimate OSINT investigations.</p>
+    </div>
+</footer>
+
+</body>
+</html>

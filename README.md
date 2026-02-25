@@ -18,7 +18,7 @@
 
 **Advanced Tor OSINT Investigation Framework**
 
-A comprehensive Tor anonymization and darkweb OSINT tool designed for legitimate security investigations. Thorion combines the best features of kalitorify and torghost with advanced OSINT capabilities specifically designed for darkweb investigations.
+A comprehensive Tor anonymization and darkweb OSINT tool designed for legitimate security investigations. Thorion combines the best features of existing Tor routing tools with advanced OSINT capabilities specifically designed for darkweb investigations.
 
 ---
 
@@ -261,26 +261,26 @@ Configuration is stored in `~/.thorion/config.json`:
 
 ---
 
-## 📊 Comparison with Similar Tools
+## 📊 Why Thorion?
 
-| Feature | Thorion | kalitorify | torghost |
-|---------|---------|------------|----------|
-| Transparent Proxy | ✅ | ✅ | ✅ |
-| IPv6 Leak Prevention | ✅ | ✅ | ❌ |
-| DNS Leak Prevention | ✅ | ✅ | ✅ |
-| Country Selection | ✅ | ❌ | ✅ |
-| MAC Randomization | ✅ | ❌ | ❌ |
-| OSINT Capabilities | ✅ | ❌ | ❌ |
-| .onion Site Scanning | ✅ | ❌ | ❌ |
-| Darkweb Search | ✅ | ❌ | ❌ |
-| Investigation Sessions | ✅ | ❌ | ❌ |
-| Evidence Collection | ✅ | ❌ | ❌ |
-| Report Generation | ✅ | ❌ | ❌ |
-| Python 3 | ✅ | N/A (Bash) | ✅* |
-| Interactive Mode | ✅ | ❌ | ❌ |
-| Rich Terminal UI | ✅ | ❌ | ❌ |
+Most existing Tor routing tools focus solely on transparent proxy functionality. Thorion goes further:
 
-*TorghostNG only
+| Feature | Thorion | Typical Tor Routing Tools |
+|---------|---------|--------------------------|
+| Transparent Proxy | ✅ | ✅ |
+| IPv6 Leak Prevention | ✅ | Varies |
+| DNS Leak Prevention | ✅ | Varies |
+| Country Selection | ✅ | Sometimes |
+| MAC Randomization | ✅ | ❌ |
+| OSINT Capabilities | ✅ | ❌ |
+| .onion Site Scanning | ✅ | ❌ |
+| Darkweb Search | ✅ | ❌ |
+| Investigation Sessions | ✅ | ❌ |
+| Evidence Collection | ✅ | ❌ |
+| Report Generation | ✅ | ❌ |
+| Interactive Mode | ✅ | ❌ |
+| Rich Terminal UI | ✅ | ❌ |
+| Web Browser Integration | ✅ | ❌ |
 
 ---
 
@@ -312,12 +312,20 @@ MIT License - See [LICENSE](LICENSE) for details.
 
 ---
 
+## 🗺️ Roadmap
+
+- **Tyr Integration**: Upcoming integration with [Tyr by Mjolnir Labs](https://tyr.mjolnirlabs.com/) for centralized case management and collaborative investigations
+- **Enhanced Browser Capture**: Selenium-based browser for full page screenshots and JavaScript rendering
+- **Plugin Architecture**: Extensible plugin system for custom OSINT modules
+- **API Mode**: RESTful API for integration with other security tools
+
+---
+
 ## 🙏 Acknowledgments
 
 - [Tor Project](https://www.torproject.org/) - For the Tor network
-- [brainfucksec/kalitorify](https://github.com/brainfucksec/kalitorify) - Inspiration
-- [SusmithKrishnan/torghost](https://github.com/SusmithKrishnan/torghost) - Inspiration
 - [Ahmia](https://ahmia.fi/) - Darkweb search engine
+- The open-source Tor routing community for inspiration
 
 ---
 

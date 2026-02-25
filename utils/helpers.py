@@ -17,6 +17,7 @@ import shutil
 import socket
 import struct
 import hashlib
+import html as html_module
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +28,7 @@ try:
     from rich.console import Console
     from rich.table import Table
 except ImportError:
-    os.system("pip3 install rich --break-system-packages -q")
+    subprocess.run([sys.executable, '-m', 'pip', 'install', 'rich', '--break-system-packages', '-q'], check=True)
     from rich.console import Console
     from rich.table import Table
 
@@ -158,10 +159,13 @@ class SystemUtils:
         """Get the default network interface."""
         try:
             result = subprocess.run(
-                "ip route | grep default | awk '{print $5}' | head -1",
-                shell=True, capture_output=True, text=True
+                ['ip', 'route', 'show', 'default'],
+                capture_output=True, text=True
             )
-            return result.stdout.strip() or None
+            parts = result.stdout.split()
+            if 'dev' in parts:
+                return parts[parts.index('dev') + 1]
+            return None
         except Exception:
             return None
     
@@ -522,12 +526,19 @@ class ReportGenerator:
         
         return filepath
     
+    @staticmethod
+    def _esc(value: Any) -> str:
+        """Escape a value for safe HTML insertion."""
+        return html_module.escape(str(value)) if value else "N/A"
+
     def generate_html_report(self, data: Dict[str, Any]) -> Path:
         """Generate an HTML investigation report."""
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         filename = f"report_{timestamp}.html"
         filepath = self.output_dir / filename
-        
+
+        esc = self._esc
+
         html_template = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -667,11 +678,11 @@ class ReportGenerator:
             session = data['session']
             content_parts.append(f"""
             <section>
-                <h2>📋 Session Information</h2>
+                <h2>Session Information</h2>
                 <div class="card">
-                    <p><strong>Session Name:</strong> {session.get('name', 'N/A')}</p>
-                    <p><strong>Started:</strong> {session.get('started', 'N/A')}</p>
-                    <p><strong>Ended:</strong> {session.get('ended', 'Ongoing')}</p>
+                    <p><strong>Session Name:</strong> {esc(session.get('name', 'N/A'))}</p>
+                    <p><strong>Started:</strong> {esc(session.get('started', 'N/A'))}</p>
+                    <p><strong>Ended:</strong> {esc(session.get('ended', 'Ongoing'))}</p>
                 </div>
             </section>
             """)
@@ -681,13 +692,13 @@ class ReportGenerator:
             sites_html = ""
             for site in data['sites']:
                 status_class = "status-online" if site.get('status') == 'online' else "status-offline"
-                status_icon = "🟢" if site.get('status') == 'online' else "🔴"
+                status_icon = "Online" if site.get('status') == 'online' else "Offline"
                 sites_html += f"""
                 <div class="card">
-                    <h3>{site.get('url', 'Unknown')}</h3>
-                    <p><strong>Status:</strong> <span class="{status_class}">{status_icon} {site.get('status', 'Unknown')}</span></p>
-                    <p><strong>Title:</strong> {site.get('title', 'N/A')}</p>
-                    <p><strong>Response Time:</strong> {site.get('response_time', 'N/A')}s</p>
+                    <h3>{esc(site.get('url', 'Unknown'))}</h3>
+                    <p><strong>Status:</strong> <span class="{status_class}">{status_icon} {esc(site.get('status', 'Unknown'))}</span></p>
+                    <p><strong>Title:</strong> {esc(site.get('title', 'N/A'))}</p>
+                    <p><strong>Response Time:</strong> {esc(site.get('response_time', 'N/A'))}s</p>
                 </div>
                 """
             content_parts.append(f"""
@@ -703,21 +714,21 @@ class ReportGenerator:
             iocs_html = ""
             
             if iocs.get('onion_urls'):
-                iocs_html += "<h3>🧅 Onion URLs</h3><ul class='ioc-list'>"
+                iocs_html += "<h3>Onion URLs</h3><ul class='ioc-list'>"
                 for url in iocs['onion_urls'][:15]:
-                    iocs_html += f"<li><code>{url}</code></li>"
+                    iocs_html += f"<li><code>{esc(url)}</code></li>"
                 iocs_html += "</ul>"
-            
+
             if iocs.get('emails'):
-                iocs_html += "<h3>📧 Email Addresses</h3><ul class='ioc-list'>"
+                iocs_html += "<h3>Email Addresses</h3><ul class='ioc-list'>"
                 for email in iocs['emails'][:15]:
-                    iocs_html += f"<li><code>{email}</code></li>"
+                    iocs_html += f"<li><code>{esc(email)}</code></li>"
                 iocs_html += "</ul>"
-            
+
             if iocs.get('bitcoin_addresses'):
-                iocs_html += "<h3>₿ Bitcoin Addresses</h3><ul class='ioc-list'>"
+                iocs_html += "<h3>Bitcoin Addresses</h3><ul class='ioc-list'>"
                 for addr in iocs['bitcoin_addresses'][:10]:
-                    iocs_html += f"<li><code>{addr}</code></li>"
+                    iocs_html += f"<li><code>{esc(addr)}</code></li>"
                 iocs_html += "</ul>"
             
             if iocs_html:

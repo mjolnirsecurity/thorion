@@ -48,7 +48,7 @@ try:
     from rich.layout import Layout
 except ImportError:
     print("[!] Required package 'rich' not found. Installing...")
-    os.system("pip3 install rich --break-system-packages -q")
+    subprocess.run([sys.executable, '-m', 'pip', 'install', 'rich', '--break-system-packages', '-q'], check=True)
     from rich.console import Console
     from rich.panel import Panel
     from rich.table import Table
@@ -62,7 +62,7 @@ try:
     import requests
 except ImportError:
     print("[!] Required package 'requests' not found. Installing...")
-    os.system("pip3 install requests --break-system-packages -q")
+    subprocess.run([sys.executable, '-m', 'pip', 'install', 'requests', '--break-system-packages', '-q'], check=True)
     import requests
 
 try:
@@ -71,7 +71,7 @@ try:
     from stem.control import Controller
 except ImportError:
     print("[!] Required package 'stem' not found. Installing...")
-    os.system("pip3 install stem --break-system-packages -q")
+    subprocess.run([sys.executable, '-m', 'pip', 'install', 'stem', '--break-system-packages', '-q'], check=True)
     import stem
     from stem import Signal
     from stem.control import Controller
@@ -320,7 +320,8 @@ class TorManager:
     def install_tor(self):
         """Install Tor if not present."""
         console.print("[cyan]Installing Tor...[/cyan]")
-        os.system("apt-get update -qq && apt-get install -y tor")
+        subprocess.run(['apt-get', 'update', '-qq'], check=False)
+        subprocess.run(['apt-get', 'install', '-y', 'tor'], check=True)
     
     def backup_configs(self):
         """Backup original configuration files."""
@@ -380,11 +381,22 @@ AvoidDiskWrites 1
         with open(RESOLV_CONF, 'w') as f:
             f.write(dns_config)
     
+    @staticmethod
+    def _run_iptables(*args):
+        """Run an iptables command safely using argument list."""
+        subprocess.run(['iptables'] + list(args), check=False, capture_output=True)
+
+    @staticmethod
+    def _run_ip6tables(*args):
+        """Run an ip6tables command safely using argument list."""
+        subprocess.run(['ip6tables'] + list(args), check=False, capture_output=True)
+
     def setup_iptables(self):
         """Configure iptables for transparent proxy."""
-        trans_port = self.config.get('tor_trans_port', TOR_TRANS_PORT)
-        dns_port = self.config.get('tor_dns_port', TOR_DNS_PORT)
-        
+        trans_port = str(self.config.get('tor_trans_port', TOR_TRANS_PORT))
+        dns_port = str(self.config.get('tor_dns_port', TOR_DNS_PORT))
+        tor_uid = str(TOR_UID)
+
         # Non-Tor destinations (local networks)
         non_tor = [
             "127.0.0.0/8",
@@ -392,103 +404,107 @@ AvoidDiskWrites 1
             "172.16.0.0/12",
             "192.168.0.0/16"
         ]
-        
+
         # Flush existing rules
-        os.system("iptables -F")
-        os.system("iptables -t nat -F")
-        os.system("iptables -t mangle -F")
-        os.system("iptables -X")
-        
+        self._run_iptables('-F')
+        self._run_iptables('-t', 'nat', '-F')
+        self._run_iptables('-t', 'mangle', '-F')
+        self._run_iptables('-X')
+
         # Set default policies
-        os.system("iptables -P INPUT DROP")
-        os.system("iptables -P FORWARD DROP")
-        os.system("iptables -P OUTPUT DROP")
-        
+        self._run_iptables('-P', 'INPUT', 'DROP')
+        self._run_iptables('-P', 'FORWARD', 'DROP')
+        self._run_iptables('-P', 'OUTPUT', 'DROP')
+
         # Allow loopback
-        os.system("iptables -A INPUT -i lo -j ACCEPT")
-        os.system("iptables -A OUTPUT -o lo -j ACCEPT")
-        
+        self._run_iptables('-A', 'INPUT', '-i', 'lo', '-j', 'ACCEPT')
+        self._run_iptables('-A', 'OUTPUT', '-o', 'lo', '-j', 'ACCEPT')
+
         # Allow established connections
-        os.system("iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT")
-        os.system("iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT")
-        
+        self._run_iptables('-A', 'INPUT', '-m', 'state', '--state', 'ESTABLISHED,RELATED', '-j', 'ACCEPT')
+        self._run_iptables('-A', 'OUTPUT', '-m', 'state', '--state', 'ESTABLISHED,RELATED', '-j', 'ACCEPT')
+
         # Allow Tor process output
-        os.system(f"iptables -A OUTPUT -m owner --uid-owner {TOR_UID} -j ACCEPT")
-        
+        self._run_iptables('-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'ACCEPT')
+
         # Allow local network (non-Tor)
         for net in non_tor:
-            os.system(f"iptables -A OUTPUT -d {net} -j ACCEPT")
-        
+            self._run_iptables('-A', 'OUTPUT', '-d', net, '-j', 'ACCEPT')
+
         # Redirect DNS to Tor
-        os.system(f"iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports {dns_port}")
-        os.system(f"iptables -t nat -A OUTPUT -p tcp --dport 53 -j REDIRECT --to-ports {dns_port}")
-        
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'udp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
+
         # Exclude Tor process from redirection
-        os.system(f"iptables -t nat -A OUTPUT -m owner --uid-owner {TOR_UID} -j RETURN")
-        
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'RETURN')
+
         # Exclude local destinations from redirection
         for net in non_tor:
-            os.system(f"iptables -t nat -A OUTPUT -d {net} -j RETURN")
-        
+            self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-d', net, '-j', 'RETURN')
+
         # Redirect all TCP traffic through Tor
-        os.system(f"iptables -t nat -A OUTPUT -p tcp --syn -j REDIRECT --to-ports {trans_port}")
-        
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--syn', '-j', 'REDIRECT', '--to-ports', trans_port)
+
         # Allow redirected traffic
-        os.system(f"iptables -A OUTPUT -p tcp --dport {trans_port} -j ACCEPT")
-        
+        self._run_iptables('-A', 'OUTPUT', '-p', 'tcp', '--dport', trans_port, '-j', 'ACCEPT')
+
         # Drop all other traffic (kill switch)
-        os.system("iptables -A OUTPUT -j DROP")
-        
+        self._run_iptables('-A', 'OUTPUT', '-j', 'DROP')
+
         # Disable IPv6 to prevent leaks
         self.disable_ipv6()
     
     def disable_ipv6(self):
         """Disable IPv6 to prevent leaks."""
-        os.system("sysctl -w net.ipv6.conf.all.disable_ipv6=1 > /dev/null 2>&1")
-        os.system("sysctl -w net.ipv6.conf.default.disable_ipv6=1 > /dev/null 2>&1")
-        
+        subprocess.run(['sysctl', '-w', 'net.ipv6.conf.all.disable_ipv6=1'],
+                       capture_output=True, check=False)
+        subprocess.run(['sysctl', '-w', 'net.ipv6.conf.default.disable_ipv6=1'],
+                       capture_output=True, check=False)
+
         # Also block IPv6 with ip6tables
-        os.system("ip6tables -P INPUT DROP 2>/dev/null")
-        os.system("ip6tables -P FORWARD DROP 2>/dev/null")
-        os.system("ip6tables -P OUTPUT DROP 2>/dev/null")
-    
+        self._run_ip6tables('-P', 'INPUT', 'DROP')
+        self._run_ip6tables('-P', 'FORWARD', 'DROP')
+        self._run_ip6tables('-P', 'OUTPUT', 'DROP')
+
     def enable_ipv6(self):
         """Re-enable IPv6."""
-        os.system("sysctl -w net.ipv6.conf.all.disable_ipv6=0 > /dev/null 2>&1")
-        os.system("sysctl -w net.ipv6.conf.default.disable_ipv6=0 > /dev/null 2>&1")
-        
+        subprocess.run(['sysctl', '-w', 'net.ipv6.conf.all.disable_ipv6=0'],
+                       capture_output=True, check=False)
+        subprocess.run(['sysctl', '-w', 'net.ipv6.conf.default.disable_ipv6=0'],
+                       capture_output=True, check=False)
+
         # Reset ip6tables
-        os.system("ip6tables -P INPUT ACCEPT 2>/dev/null")
-        os.system("ip6tables -P FORWARD ACCEPT 2>/dev/null")
-        os.system("ip6tables -P OUTPUT ACCEPT 2>/dev/null")
-        os.system("ip6tables -F 2>/dev/null")
+        self._run_ip6tables('-P', 'INPUT', 'ACCEPT')
+        self._run_ip6tables('-P', 'FORWARD', 'ACCEPT')
+        self._run_ip6tables('-P', 'OUTPUT', 'ACCEPT')
+        self._run_ip6tables('-F')
     
     def flush_iptables(self):
         """Reset iptables to default."""
-        os.system("iptables -F")
-        os.system("iptables -t nat -F")
-        os.system("iptables -t mangle -F")
-        os.system("iptables -X")
-        os.system("iptables -P INPUT ACCEPT")
-        os.system("iptables -P FORWARD ACCEPT")
-        os.system("iptables -P OUTPUT ACCEPT")
-        
+        self._run_iptables('-F')
+        self._run_iptables('-t', 'nat', '-F')
+        self._run_iptables('-t', 'mangle', '-F')
+        self._run_iptables('-X')
+        self._run_iptables('-P', 'INPUT', 'ACCEPT')
+        self._run_iptables('-P', 'FORWARD', 'ACCEPT')
+        self._run_iptables('-P', 'OUTPUT', 'ACCEPT')
+
         self.enable_ipv6()
     
     def start_tor_service(self):
         """Start Tor service."""
-        os.system("systemctl stop tor 2>/dev/null")
+        subprocess.run(['systemctl', 'stop', 'tor'], capture_output=True, check=False)
         time.sleep(1)
-        os.system("systemctl start tor")
+        subprocess.run(['systemctl', 'start', 'tor'], check=True)
         time.sleep(2)
-    
+
     def stop_tor_service(self):
         """Stop Tor service."""
-        os.system("systemctl stop tor")
-    
+        subprocess.run(['systemctl', 'stop', 'tor'], check=False)
+
     def restart_tor_service(self):
         """Restart Tor service."""
-        os.system("systemctl restart tor")
+        subprocess.run(['systemctl', 'restart', 'tor'], check=True)
         time.sleep(2)
     
     def get_new_identity(self):
@@ -573,7 +589,9 @@ AvoidDiskWrites 1
             
             # Restart network
             progress.update(task, description="[cyan]Restarting network...")
-            os.system("systemctl restart NetworkManager 2>/dev/null || systemctl restart networking 2>/dev/null")
+            result = subprocess.run(['systemctl', 'restart', 'NetworkManager'], capture_output=True, check=False)
+            if result.returncode != 0:
+                subprocess.run(['systemctl', 'restart', 'networking'], capture_output=True, check=False)
             progress.advance(task)
             
             # Final cleanup
@@ -647,33 +665,45 @@ class NetworkUtils:
             return True
     
     @staticmethod
+    def _validate_interface_name(interface: str) -> bool:
+        """Validate that an interface name is safe (alphanumeric, hyphens, dots only)."""
+        return bool(re.match(r'^[a-zA-Z0-9._-]+$', interface))
+
+    @staticmethod
+    def _validate_mac_address(mac: str) -> bool:
+        """Validate MAC address format."""
+        return bool(re.match(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$', mac))
+
+    @staticmethod
     def randomize_mac(interface: str = None) -> bool:
         """Randomize MAC address."""
         if interface is None:
             # Get default interface
             try:
                 result = subprocess.run(
-                    "ip route | grep default | awk '{print $5}' | head -1",
-                    shell=True, capture_output=True, text=True
+                    ['ip', 'route', 'show', 'default'],
+                    capture_output=True, text=True
                 )
-                interface = result.stdout.strip()
+                parts = result.stdout.split()
+                if 'dev' in parts:
+                    interface = parts[parts.index('dev') + 1]
             except Exception:
                 return False
-        
-        if not interface:
+
+        if not interface or not NetworkUtils._validate_interface_name(interface):
             return False
-        
+
         # Generate random MAC (locally administered, unicast)
         mac = [0x02, random.randint(0x00, 0xff), random.randint(0x00, 0xff),
                random.randint(0x00, 0xff), random.randint(0x00, 0xff), random.randint(0x00, 0xff)]
         mac_str = ':'.join(map(lambda x: f"{x:02x}", mac))
-        
+
         try:
-            os.system(f"ip link set {interface} down")
-            os.system(f"ip link set {interface} address {mac_str}")
-            os.system(f"ip link set {interface} up")
+            subprocess.run(['ip', 'link', 'set', interface, 'down'], check=True)
+            subprocess.run(['ip', 'link', 'set', interface, 'address', mac_str], check=True)
+            subprocess.run(['ip', 'link', 'set', interface, 'up'], check=True)
             return True
-        except Exception:
+        except subprocess.CalledProcessError:
             return False
     
     @staticmethod
@@ -681,15 +711,26 @@ class NetworkUtils:
         """Randomize system hostname."""
         new_hostname = ''.join(random.choices(string.ascii_lowercase + string.digits, k=10))
         try:
-            os.system(f"hostname {new_hostname}")
+            subprocess.run(['hostname', new_hostname], check=True)
             return new_hostname
-        except Exception:
+        except subprocess.CalledProcessError:
             return None
 
 
 class OnionOSINT:
     """OSINT capabilities for .onion sites."""
-    
+
+    # Valid onion address patterns
+    ONION_V2_PATTERN = re.compile(r'^[a-z2-7]{16}\.onion$', re.IGNORECASE)
+    ONION_V3_PATTERN = re.compile(r'^[a-z2-7]{56}\.onion$', re.IGNORECASE)
+
+    @classmethod
+    def validate_onion_url(cls, url: str) -> bool:
+        """Validate that a string looks like a legitimate .onion URL."""
+        # Strip protocol if present
+        clean = url.replace('http://', '').replace('https://', '').split('/')[0]
+        return bool(cls.ONION_V2_PATTERN.match(clean) or cls.ONION_V3_PATTERN.match(clean))
+
     def __init__(self, session: InvestigationSession = None):
         self.session = session
         self.socks_proxy = "socks5h://127.0.0.1:9050"
@@ -859,6 +900,38 @@ def display_banner():
     console.print(banner)
 
 
+def launch_tor_browser(session: InvestigationSession = None):
+    """Launch a web browser configured to use the Tor SOCKS proxy."""
+    # Check for available browsers in order of preference
+    browsers = [
+        ('torbrowser-launcher', ['torbrowser-launcher']),
+        ('tor-browser', ['/usr/bin/tor-browser']),
+        ('firefox', ['firefox', '--new-instance', '--private-window']),
+        ('chromium', ['chromium', '--incognito', '--proxy-server=socks5://127.0.0.1:9050']),
+        ('google-chrome', ['google-chrome', '--incognito', '--proxy-server=socks5://127.0.0.1:9050']),
+    ]
+
+    launched = False
+    for name, cmd in browsers:
+        if subprocess.run(['which', cmd[0]], capture_output=True).returncode == 0:
+            console.print(f"[cyan]Launching {name}...[/cyan]")
+            if session:
+                session.log(f"Browser launched: {name}")
+            try:
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                launched = True
+                console.print(f"[green]Browser launched. Traffic is routed through Tor.[/green]")
+                console.print("[yellow]Tip: For best anonymity, use Tor Browser. Install with: apt install torbrowser-launcher[/yellow]")
+                break
+            except Exception as e:
+                console.print(f"[red]Failed to launch {name}: {e}[/red]")
+
+    if not launched:
+        console.print("[red]No supported browser found.[/red]")
+        console.print("[cyan]Install Tor Browser: sudo apt install torbrowser-launcher[/cyan]")
+        console.print("[cyan]Or install Firefox: sudo apt install firefox-esr[/cyan]")
+
+
 def display_status(tor_manager: TorManager):
     """Display current Thorion status."""
     table = Table(title="Thorion Status", show_header=True, header_style="bold cyan")
@@ -932,6 +1005,7 @@ def interactive_mode(tor_manager: TorManager, config: ThorionConfig):
         console.print("[9] Search Darkweb (Ahmia)")
         console.print("[10] Run Leak Tests")
         console.print("[11] Generate Session Report")
+        console.print("[12] Open Tor Browser")
         console.print("[0] Exit")
         
         choice = Prompt.ask("\n[cyan]Select option[/cyan]", default="3")
@@ -1000,6 +1074,9 @@ def interactive_mode(tor_manager: TorManager, config: ThorionConfig):
                 osint = OnionOSINT(current_session)
             
             onion_url = Prompt.ask("[cyan]Enter .onion URL[/cyan]")
+            if not OnionOSINT.validate_onion_url(onion_url):
+                console.print("[red]Invalid .onion URL format. Expected: <address>.onion[/red]")
+                continue
             console.print("[cyan]Checking site status...[/cyan]")
             result = osint.check_onion_status(onion_url)
             
@@ -1064,6 +1141,9 @@ def interactive_mode(tor_manager: TorManager, config: ThorionConfig):
             else:
                 console.print("[yellow]No active session. Start a session first.[/yellow]")
         
+        elif choice == "12":
+            launch_tor_browser(current_session)
+
         elif choice == "0":
             if current_session:
                 current_session.end_session()
