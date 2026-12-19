@@ -461,16 +461,40 @@ def onion_opsec_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         findings.append({"category": "cors", "severity": "medium",
                          "title": "Wildcard CORS (Access-Control-Allow-Origin: *)", "detail": "*"})
 
-    clearnet_refs = set()
-    for match in re.findall(r'(?:src|href|action)=["\'](https?://[^"\']+)["\']', html or "", re.IGNORECASE):
+    # Separate active clearnet embeds (auto-loaded on page render -> high OPSEC risk)
+    # from passive outbound <a href> links (intel/context -> info only).
+    active_clearnet_embeds = set()
+    for match in re.findall(
+        r'<(?:script|img|iframe|video|audio|source|embed)[^>]+src=["\'](https?://[^"\']+)["\']',
+        html or "", re.IGNORECASE,
+    ):
         h = urlparse(match).hostname or ""
         if h and not h.endswith(".onion"):
-            clearnet_refs.add(h.lower())
-    if clearnet_refs:
+            active_clearnet_embeds.add(h.lower())
+    for match in re.findall(
+        r'<link[^>]+href=["\'](https?://[^"\']+)["\']',
+        html or "", re.IGNORECASE,
+    ):
+        h = urlparse(match).hostname or ""
+        if h and not h.endswith(".onion"):
+            active_clearnet_embeds.add(h.lower())
+
+    outbound_clearnet_links = set()
+    for match in re.findall(r'<a[^>]+href=["\'](https?://[^"\']+)["\']', html or "", re.IGNORECASE):
+        h = urlparse(match).hostname or ""
+        if h and not h.endswith(".onion") and h.lower() not in active_clearnet_embeds:
+            outbound_clearnet_links.add(h.lower())
+
+    if active_clearnet_embeds:
         findings.append({"category": "opsec", "severity": "high",
-                         "title": f"Page embeds/links {len(clearnet_refs)} clearnet host(s)",
-                         "detail": ", ".join(sorted(clearnet_refs)[:15])})
-        logs.append(f"clearnet refs: {', '.join(sorted(clearnet_refs)[:10])}")
+                         "title": f"Page actively embeds {len(active_clearnet_embeds)} clearnet resource host(s)",
+                         "detail": ", ".join(sorted(active_clearnet_embeds)[:15])})
+        logs.append(f"active clearnet embeds: {', '.join(sorted(active_clearnet_embeds)[:10])}")
+    if outbound_clearnet_links:
+        findings.append({"category": "intel", "severity": "info",
+                         "title": f"Page links to {len(outbound_clearnet_links)} outbound clearnet host(s)",
+                         "detail": ", ".join(sorted(outbound_clearnet_links)[:15])})
+        logs.append(f"outbound clearnet links: {len(outbound_clearnet_links)} host(s)")
 
     exposed_paths = []
     for path in ("/robots.txt", "/sitemap.xml", "/.well-known/security.txt", "/.git/HEAD", "/.env"):
@@ -493,15 +517,20 @@ def onion_opsec_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         "onion_url": url,
         "audited_at": datetime.now().isoformat(),
         "findings": findings,
-        "clearnet_resource_hosts": sorted(clearnet_refs),
+        "active_clearnet_embeds": sorted(active_clearnet_embeds),
+        "outbound_clearnet_links": sorted(outbound_clearnet_links),
         "exposed_metadata_paths": exposed_paths,
     }
     path = _write_evidence(ctx, "opsec_audit.json", audit)
     high_cnt = sum(1 for f in findings if f["severity"] in ("high", "critical"))
     return StepResult(
         status="warn" if high_cnt else "ok",
-        summary=f"OPSEC audit: {len(findings)} finding(s) ({high_cnt} high, {len(clearnet_refs)} clearnet ref(s))",
-        data={"opsec_findings": findings, "clearnet_resource_hosts": sorted(clearnet_refs)},
+        summary=f"OPSEC audit: {len(findings)} finding(s) ({high_cnt} high, {len(active_clearnet_embeds)} active embed(s), {len(outbound_clearnet_links)} outbound link(s))",
+        data={
+            "opsec_findings": findings,
+            "active_clearnet_embeds": sorted(active_clearnet_embeds),
+            "outbound_clearnet_links": sorted(outbound_clearnet_links),
+        },
         artifacts=[path],
         logs=logs + [f"total findings: {len(findings)} (high/critical: {high_cnt})"],
     )

@@ -55,6 +55,11 @@ class TestProbingAndForensics(unittest.TestCase):
         self.assertIn("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", iocs["bitcoin_bech32"])
         self.assertIn("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion", iocs["onion_v3"])
 
+        # Base58Check rejects 32-char hex MD5 hashes starting with 1 or 3, accepts valid BTC
+        self.assertFalse(probing.is_valid_btc_base58("145faf22333cca21f7d582c15fa2d2a4"))
+        self.assertFalse(probing.is_valid_btc_base58("35b528d57e25c9f9f497ad1511e915fc"))
+        self.assertTrue(probing.is_valid_btc_base58("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))
+
     def test_warc_stix_and_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_p = Path(tmp)

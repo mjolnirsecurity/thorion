@@ -321,11 +321,38 @@ def extract_pgp_keys(text: str) -> List[Dict[str, Any]]:
     return keys
 
 
+_B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def is_valid_btc_base58(addr: str) -> bool:
+    """Validate a legacy P2PKH/P2SH Bitcoin address via Base58Check checksum.
+
+    Eliminates 32-char hex MD5/asset hashes that happen to start with '1' or '3'.
+    """
+    if not (26 <= len(addr) <= 35) or addr[0] not in ("1", "3"):
+        return False
+    num = 0
+    for ch in addr:
+        idx = _B58_ALPHABET.find(ch)
+        if idx == -1:
+            return False
+        num = num * 58 + idx
+    raw = num.to_bytes(25, "big") if num.bit_length() <= 200 else b""
+    if len(raw) != 25:
+        return False
+    payload, checksum = raw[:-4], raw[-4:]
+    if payload[0] not in (0x00, 0x05):
+        return False
+    digest = hashlib.sha256(hashlib.sha256(payload).digest()).digest()
+    return digest[:4] == checksum
+
+
 def extract_rich_iocs(text: str) -> Dict[str, Any]:
     """Extract v3 .onion, crypto wallets (BTC/Bech32/XMR/ETH), emails, handles, hashes & PGP keys."""
     text = text or ""
     v3_onions = sorted(set(m.lower() for m in re.findall(r"\b[a-z2-7]{56}\.onion\b", text, re.IGNORECASE)))[:50]
-    btc_legacy = sorted(set(re.findall(r"\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b", text)))[:30]
+    btc_candidates = set(re.findall(r"\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b", text))
+    btc_legacy = sorted(a for a in btc_candidates if is_valid_btc_base58(a))[:30]
     btc_bech32 = sorted(set(re.findall(r"\bbc1[a-z0-9]{25,62}\b", text, re.IGNORECASE)))[:30]
     monero = sorted(set(re.findall(r"\b4[0-9AB][1-9A-HJ-NP-Za-km-z]{93}\b", text)))[:20]
     ethereum = sorted(set(re.findall(r"\b0x[a-fA-F0-9]{40}\b", text)))[:20]
