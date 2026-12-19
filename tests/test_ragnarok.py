@@ -24,9 +24,10 @@ class TestThorionNftables(unittest.TestCase):
         idx_rfc1918_nat = rules.index("ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return")
         self.assertLess(idx_onion, idx_rfc1918_nat)
 
-        # Tor UID exemption MUST appear BEFORE DNS redirect in nat_output
+        # Tor UID exemption MUST appear BEFORE DNS redirect, and DNS redirect BEFORE oif "lo" return
         nat_section = rules.split("chain nat_output")[1]
         self.assertLess(nat_section.index("meta skuid 123 return"), nat_section.index("udp dport 53 redirect"))
+        self.assertLess(nat_section.index("udp dport 53 redirect"), nat_section.index('oif "lo" return'))
 
         # SSH safeguard present
         self.assertIn("10.20.30.1/32", rules)

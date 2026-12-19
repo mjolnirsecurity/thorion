@@ -482,10 +482,10 @@ AvoidDiskWrites 1
     chain nat_output {{
         type nat hook output priority -100; policy accept;
         meta skuid {tor_uid} return
-        oif "lo" return
         ip daddr 10.192.0.0/10 tcp flags syn / fin,syn,rst,ack redirect to :{trans_port}
         udp dport 53 redirect to :{dns_port}
         tcp dport 53 redirect to :{dns_port}
+        oif "lo" return
         ip daddr {{ 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }} return
         tcp flags syn / fin,syn,rst,ack redirect to :{trans_port}
     }}
@@ -541,12 +541,12 @@ AvoidDiskWrites 1
         for net in non_tor:
             self._run_iptables('-A', 'OUTPUT', '-d', net, '-j', 'ACCEPT')
 
-        # NAT OUTPUT: exempt Tor UID first, then redirect .onion virtual net BEFORE RFC1918 return
+        # NAT OUTPUT: exempt Tor UID first, then redirect .onion + DNS BEFORE loopback/RFC1918 return
         self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'RETURN')
-        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-o', 'lo', '-j', 'RETURN')
         self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-d', '10.192.0.0/10', '-p', 'tcp', '--syn', '-j', 'REDIRECT', '--to-ports', trans_port)
         self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'udp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
         self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-o', 'lo', '-j', 'RETURN')
         for net in non_tor:
             self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-d', net, '-j', 'RETURN')
         self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--syn', '-j', 'REDIRECT', '--to-ports', trans_port)
