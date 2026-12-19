@@ -1,8 +1,13 @@
-# Thorion Python Dependencies
+# Thorion / Ragnarok Python Dependencies
 # Install with: pip3 install -r requirements.txt --break-system-packages
 
+# Core engine (Thorion)
 rich>=13.0.0
 requests>=2.28.0
 stem>=1.8.0
 beautifulsoup4>=4.11.0
 PySocks>=1.7.1
+
+# Ragnarok orchestrator (web UI + playbook engine)
+Flask>=2.2.0
+PyYAML>=6.0

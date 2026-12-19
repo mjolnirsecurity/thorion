@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Ragnarok - Playbooks{% endblock %}
+{% block content %}
+<section class="hero">
+    <h1>Choose a playbook</h1>
+    <p class="muted">Pick a single workflow, or run them all in sequence.
+    Playbooks that probe a target take an onion address below.</p>
+
+    <form class="runall" action="{{ url_for('run_page') }}" method="get">
+        <input type="hidden" name="pid" value="all">
+        <input type="text" name="onion_url" class="onion-input"
+               placeholder="optional: target .onion address for Run all">
+        <button type="submit" class="btn btn-danger">Run all</button>
+    </form>
+</section>
+
+<section class="grid">
+    {% for pb in playbooks %}
+    <article class="card">
+        <div class="card-head">
+            <h2>{{ pb.name }}</h2>
+            {% if pb.requires_root %}<span class="pill pill-root">root</span>{% endif %}
+            <span class="pill">{{ pb.steps|length }} steps</span>
+        </div>
+        <p class="muted">{{ pb.description }}</p>
+        <div class="steps-preview">
+            {% for s in pb.steps %}
+            <code>{{ s.uses }}</code>{% if not loop.last %} &rarr; {% endif %}
+            {% endfor %}
+        </div>
+        <div class="card-actions">
+            <a class="btn" href="{{ url_for('playbook_form', pid=pb.id) }}">Configure &amp; run</a>
+        </div>
+    </article>
+    {% else %}
+    <p class="muted">No playbooks found in the playbooks/ directory.</p>
+    {% endfor %}
+</section>
+{% endblock %}

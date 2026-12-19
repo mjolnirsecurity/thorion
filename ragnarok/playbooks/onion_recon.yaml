@@ -1,0 +1,25 @@
+id: onion_recon
+name: Onion Recon (OSINT only)
+description: >
+  Probe an .onion service over Tor and analyze it for a leaked clearnet IP,
+  then write a hashed evidence report. Does not change host networking, so it
+  runs without root (it assumes Tor is already providing a SOCKS proxy on
+  127.0.0.1:9050).
+requires_root: false
+params:
+  - name: onion_url
+    label: Onion address
+    required: true
+    placeholder: exampleonionaddresss...onion
+    help: The .onion service to investigate. http:// is added if you omit it.
+steps:
+  - uses: onion.reachability
+    name: Probe onion over Tor
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.leak_scan
+    name: Detect leaked clearnet IP
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: forensics.collect
+    name: Hash evidence and build report

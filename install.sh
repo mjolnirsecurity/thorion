@@ -92,13 +92,17 @@ pip3 install --break-system-packages -q \
     stem \
     beautifulsoup4 \
     PySocks \
+    Flask \
+    PyYAML \
     2>/dev/null || \
 pip3 install -q \
     rich \
     requests \
     stem \
     beautifulsoup4 \
-    PySocks
+    PySocks \
+    Flask \
+    PyYAML
 
 echo -e "${GREEN}[+] Python dependencies installed${NC}"
 
@@ -121,8 +125,12 @@ mkdir -p "$INSTALL_DIR/sessions"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cp "$SCRIPT_DIR/thorion.py" "$INSTALL_DIR/"
+cp "$SCRIPT_DIR/ragnarok.py" "$INSTALL_DIR/"
 cp "$SCRIPT_DIR/osint/"*.py "$INSTALL_DIR/osint/" 2>/dev/null || true
 cp "$SCRIPT_DIR/utils/"*.py "$INSTALL_DIR/utils/" 2>/dev/null || true
+
+# Copy the Ragnarok package (engine, server, templates, static, playbooks)
+cp -r "$SCRIPT_DIR/ragnarok" "$INSTALL_DIR/"
 
 # Create __init__.py files
 touch "$INSTALL_DIR/__init__.py"
@@ -130,15 +138,48 @@ touch "$INSTALL_DIR/osint/__init__.py"
 touch "$INSTALL_DIR/utils/__init__.py"
 touch "$INSTALL_DIR/core/__init__.py"
 
-# Make main script executable
+# Make main scripts executable
 chmod +x "$INSTALL_DIR/thorion.py"
+chmod +x "$INSTALL_DIR/ragnarok.py"
 
-# Create symlink
-echo -e "${CYAN}[*] Creating command symlink...${NC}"
+# Create command symlinks
+echo -e "${CYAN}[*] Creating command symlinks...${NC}"
 rm -f "$BIN_LINK"
 ln -s "$INSTALL_DIR/thorion.py" "$BIN_LINK"
+rm -f "/usr/local/bin/ragnarok"
+ln -s "$INSTALL_DIR/ragnarok.py" "/usr/local/bin/ragnarok"
 
-echo -e "${GREEN}[+] Symlink created: $BIN_LINK${NC}"
+echo -e "${GREEN}[+] Symlinks created: $BIN_LINK, /usr/local/bin/ragnarok${NC}"
+
+# Install the Ragnarok desktop shortcut
+echo -e "${CYAN}[*] Installing desktop shortcut...${NC}"
+DESKTOP_FILE="/usr/share/applications/ragnarok.desktop"
+cat > "$DESKTOP_FILE" << DESKTOP
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ragnarok
+GenericName=Security Audit & Forensics Orchestrator
+Comment=Launch the Ragnarok web orchestrator
+Icon=security-high
+Terminal=true
+Categories=Security;Network;System;
+Keywords=tor;osint;forensics;darkweb;audit;onion;nmap;
+Exec=sh -c 'sudo "$INSTALL_DIR/ragnarok.py"; echo; echo "[Ragnarok stopped - press Enter to close]"; read _'
+DESKTOP
+chmod 644 "$DESKTOP_FILE"
+
+# Also drop a copy on the invoking user's Desktop if it exists
+if [ -n "$SUDO_USER" ]; then
+    USER_DESKTOP="$(getent passwd "$SUDO_USER" | cut -d: -f6)/Desktop"
+    if [ -d "$USER_DESKTOP" ]; then
+        cp "$DESKTOP_FILE" "$USER_DESKTOP/ragnarok.desktop"
+        chown "$SUDO_USER": "$USER_DESKTOP/ragnarok.desktop" 2>/dev/null || true
+        chmod +x "$USER_DESKTOP/ragnarok.desktop" 2>/dev/null || true
+    fi
+fi
+
+echo -e "${GREEN}[+] Desktop shortcut installed${NC}"
 
 # Create config directory for user
 echo -e "${CYAN}[*] Setting up configuration directory...${NC}"
@@ -184,8 +225,12 @@ fi
 
 echo -e "${CYAN}[*] Uninstalling Thorion...${NC}"
 
-# Remove symlink
+# Remove symlinks
 rm -f /usr/local/bin/thorion
+rm -f /usr/local/bin/ragnarok
+
+# Remove desktop shortcut
+rm -f /usr/share/applications/ragnarok.desktop
 
 # Remove installation directory
 rm -rf /opt/thorion
@@ -202,7 +247,11 @@ echo -e "${GREEN}═════════════════════
 echo -e "${GREEN}[✓] Thorion installation complete!${NC}"
 echo -e "${GREEN}════════════════════════════════════════════════════════════${NC}"
 echo ""
-echo -e "${CYAN}Usage:${NC}"
+echo -e "${CYAN}Ragnarok (web orchestrator):${NC}"
+echo -e "  ${GREEN}sudo ragnarok${NC}                 - Launch web UI (pick a playbook or run all)"
+echo -e "  ${GREEN}Applications > Ragnarok${NC}       - Or use the desktop shortcut"
+echo ""
+echo -e "${CYAN}Thorion engine (CLI):${NC}"
 echo -e "  ${GREEN}sudo thorion --interactive${NC}    - Run in interactive mode"
 echo -e "  ${GREEN}sudo thorion --start${NC}          - Start transparent proxy"
 echo -e "  ${GREEN}sudo thorion --start -c us${NC}    - Start with US exit nodes"

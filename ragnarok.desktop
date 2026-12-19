@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ragnarok
+GenericName=Security Audit & Forensics Orchestrator
+Comment=Launch the Ragnarok web orchestrator (torify, onion recon, leak-to-scan, forensics)
+Icon=security-high
+Terminal=true
+Categories=Security;Network;System;
+Keywords=tor;osint;forensics;darkweb;audit;onion;nmap;
+# install.sh rewrites the Exec line with the real install path. When running
+# from a source checkout, replace the path below with the absolute path to
+# ragnarok.py. A terminal is used so sudo can prompt for a password.
+Exec=sh -c 'sudo "/opt/ragnarok/ragnarok.py"; echo; echo "[Ragnarok stopped - press Enter to close]"; read _'

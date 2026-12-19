@@ -31,10 +31,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 
-# Check for root privileges early
-if os.geteuid() != 0:
-    print("\n[!] Thorion requires root privileges. Please run with sudo.")
-    sys.exit(1)
+def require_root():
+    """Exit unless running as root. Called by privileged CLI actions.
+
+    The check lives here (not at import time) so the Tor/OSINT classes can be
+    imported and reused by the Ragnarok orchestrator without forcing every
+    importer to be root.
+    """
+    if os.geteuid() != 0:
+        print("\n[!] Thorion requires root privileges. Please run with sudo.")
+        sys.exit(1)
+
 
 # Attempt imports with fallback installation instructions
 try:
@@ -376,8 +383,26 @@ AvoidDiskWrites 1
             f.write(torrc_config)
     
     def configure_dns(self):
-        """Configure DNS to use Tor."""
+        """Configure DNS to use Tor.
+
+        On systems where /etc/resolv.conf is a symlink managed by
+        systemd-resolved or NetworkManager, overwriting the target can be
+        silently reverted, defeating DNS-leak protection. Replace the symlink
+        with a real file and warn the operator so they can verify.
+        """
         dns_config = "nameserver 127.0.0.1\n"
+
+        if RESOLV_CONF.is_symlink():
+            console.print(
+                "[yellow]Warning: /etc/resolv.conf is a managed symlink "
+                "(systemd-resolved/NetworkManager). Replacing it with a static "
+                "file; verify DNS does not get reverted with the leak test.[/yellow]"
+            )
+            try:
+                RESOLV_CONF.unlink()
+            except OSError as e:
+                console.print(f"[red]Could not replace resolv.conf symlink: {e}[/red]")
+
         with open(RESOLV_CONF, 'w') as f:
             f.write(dns_config)
     
@@ -410,11 +435,6 @@ AvoidDiskWrites 1
         self._run_iptables('-t', 'nat', '-F')
         self._run_iptables('-t', 'mangle', '-F')
         self._run_iptables('-X')
-
-        # Set default policies
-        self._run_iptables('-P', 'INPUT', 'DROP')
-        self._run_iptables('-P', 'FORWARD', 'DROP')
-        self._run_iptables('-P', 'OUTPUT', 'DROP')
 
         # Allow loopback
         self._run_iptables('-A', 'INPUT', '-i', 'lo', '-j', 'ACCEPT')
@@ -450,6 +470,13 @@ AvoidDiskWrites 1
 
         # Drop all other traffic (kill switch)
         self._run_iptables('-A', 'OUTPUT', '-j', 'DROP')
+
+        # Only now, with ACCEPT/REDIRECT rules in place, flip the default
+        # policies to DROP. Doing this last avoids a window where the host is
+        # cut off from its own loopback/Tor traffic mid-setup.
+        self._run_iptables('-P', 'INPUT', 'DROP')
+        self._run_iptables('-P', 'FORWARD', 'DROP')
+        self._run_iptables('-P', 'OUTPUT', 'DROP')
 
         # Disable IPv6 to prevent leaks
         self.disable_ipv6()
@@ -519,53 +546,68 @@ AvoidDiskWrites 1
             return False
     
     def start(self, exit_country: str = None):
-        """Start Thorion transparent proxy."""
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            console=console
-        ) as progress:
-            
-            task = progress.add_task("[cyan]Starting Thorion...", total=7)
-            
-            # Check Tor installation
-            progress.update(task, description="[cyan]Checking Tor installation...")
-            if not self.check_tor_installed():
-                self.install_tor()
-            progress.advance(task)
-            
-            # Backup configs
-            progress.update(task, description="[cyan]Backing up configurations...")
-            self.backup_configs()
-            progress.advance(task)
-            
-            # Configure torrc
-            progress.update(task, description="[cyan]Configuring Tor...")
-            self.configure_torrc(exit_country)
-            progress.advance(task)
-            
-            # Configure DNS
-            progress.update(task, description="[cyan]Configuring DNS...")
-            self.configure_dns()
-            progress.advance(task)
-            
-            # Start Tor
-            progress.update(task, description="[cyan]Starting Tor service...")
-            self.start_tor_service()
-            progress.advance(task)
-            
-            # Setup iptables
-            progress.update(task, description="[cyan]Configuring firewall rules...")
-            self.setup_iptables()
-            progress.advance(task)
-            
-            # Verify connection
-            progress.update(task, description="[cyan]Verifying Tor connection...")
-            time.sleep(3)
-            progress.advance(task)
-        
-        self.is_active = True
-        return True
+        """Start Thorion transparent proxy.
+
+        If any step fails, the network is restored (iptables flushed, configs
+        put back) before the error propagates, so a partial setup can never
+        leave the host cut off by the kill switch.
+        """
+        try:
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console
+            ) as progress:
+
+                task = progress.add_task("[cyan]Starting Thorion...", total=7)
+
+                # Check Tor installation
+                progress.update(task, description="[cyan]Checking Tor installation...")
+                if not self.check_tor_installed():
+                    self.install_tor()
+                progress.advance(task)
+
+                # Backup configs
+                progress.update(task, description="[cyan]Backing up configurations...")
+                self.backup_configs()
+                progress.advance(task)
+
+                # Configure torrc
+                progress.update(task, description="[cyan]Configuring Tor...")
+                self.configure_torrc(exit_country)
+                progress.advance(task)
+
+                # Configure DNS
+                progress.update(task, description="[cyan]Configuring DNS...")
+                self.configure_dns()
+                progress.advance(task)
+
+                # Start Tor
+                progress.update(task, description="[cyan]Starting Tor service...")
+                self.start_tor_service()
+                progress.advance(task)
+
+                # Setup iptables
+                progress.update(task, description="[cyan]Configuring firewall rules...")
+                self.setup_iptables()
+                progress.advance(task)
+
+                # Verify connection
+                progress.update(task, description="[cyan]Verifying Tor connection...")
+                time.sleep(3)
+                progress.advance(task)
+
+            self.is_active = True
+            return True
+        except Exception as e:
+            console.print(f"[red]Startup failed: {e}. Restoring network...[/red]")
+            try:
+                self.flush_iptables()
+                self.restore_configs()
+            except Exception as cleanup_err:
+                console.print(f"[red]Cleanup error: {cleanup_err}[/red]")
+            self.is_active = False
+            raise
     
     def stop(self):
         """Stop Thorion transparent proxy."""
@@ -606,19 +648,19 @@ class NetworkUtils:
     """Network utility functions for OSINT investigations."""
     
     @staticmethod
-    def get_public_ip() -> Tuple[str, bool]:
+    def get_public_ip(socks_port: int = TOR_SOCKS_PORT) -> Tuple[str, bool]:
         """Get current public IP and check if using Tor."""
         check_urls = [
             "https://check.torproject.org/api/ip",
             "https://api.ipify.org?format=json",
             "https://ifconfig.me/ip"
         ]
-        
+
         # Configure session for Tor SOCKS proxy
         session = requests.Session()
         session.proxies = {
-            'http': 'socks5h://127.0.0.1:9050',
-            'https': 'socks5h://127.0.0.1:9050'
+            'http': f'socks5h://127.0.0.1:{socks_port}',
+            'https': f'socks5h://127.0.0.1:{socks_port}'
         }
         
         for url in check_urls:
@@ -844,8 +886,13 @@ class OnionOSINT:
                 
                 # Find internal links for further crawling
                 if depth < max_depth:
-                    link_pattern = rf'href=["\']([^"\']*{re.escape(base_url.split("//")[1].split("/")[0])}[^"\']*)["\']'
-                    internal_links = re.findall(link_pattern, resp.text)
+                    from urllib.parse import urlparse as _urlparse
+                    base_host = _urlparse(base_url if '//' in base_url else f'//{base_url}').netloc
+                    if not base_host:
+                        internal_links = []
+                    else:
+                        link_pattern = rf'href=["\']([^"\']*{re.escape(base_host)}[^"\']*)["\']'
+                        internal_links = re.findall(link_pattern, resp.text)
                     for link in internal_links:
                         if link not in visited:
                             to_visit.append((link, depth + 1))
@@ -863,9 +910,10 @@ class OnionOSINT:
         """Search Ahmia for .onion sites."""
         results = []
         try:
-            # Use clearnet Ahmia API
+            # Route the Ahmia query through the Tor SOCKS session so the
+            # investigator's real IP is never exposed to ahmia.fi.
             search_url = f"https://ahmia.fi/search/?q={requests.utils.quote(query)}"
-            resp = requests.get(search_url, timeout=15)
+            resp = self.requests_session.get(search_url, timeout=30)
             
             # Parse results (simplified)
             onion_links = self.extract_onion_links(resp.text)
@@ -1015,9 +1063,12 @@ def interactive_mode(tor_manager: TorManager, config: ThorionConfig):
                 "[cyan]Exit country code (optional, e.g., us, de, nl)[/cyan]",
                 default=""
             )
-            if tor_manager.start(country if country else None):
-                console.print("\n[green]✓ Thorion transparent proxy started![/green]")
-                display_status(tor_manager)
+            try:
+                if tor_manager.start(country if country else None):
+                    console.print("\n[green]✓ Thorion transparent proxy started![/green]")
+                    display_status(tor_manager)
+            except Exception as e:
+                console.print(f"\n[red]✗ Failed to start: {e}[/red]")
         
         elif choice == "2":
             if tor_manager.stop():
@@ -1187,7 +1238,16 @@ Examples:
     parser.add_argument('--version', '-v', action='version', version=f'Thorion v{VERSION}')
     
     args = parser.parse_args()
-    
+
+    # Privileged actions (anything touching iptables, Tor service, interfaces,
+    # or the interactive menu) require root. Pure OSINT lookups do not.
+    needs_root = (
+        args.start or args.stop or args.new_identity or args.mac_random
+        or args.interactive or len(sys.argv) == 1
+    )
+    if needs_root:
+        require_root()
+
     # Initialize
     config = ThorionConfig()
     tor_manager = TorManager(config)
@@ -1206,9 +1266,13 @@ Examples:
     
     elif args.start:
         display_banner()
-        if tor_manager.start(args.country):
-            console.print("\n[green]✓ Thorion transparent proxy started![/green]")
-            display_status(tor_manager)
+        try:
+            if tor_manager.start(args.country):
+                console.print("\n[green]✓ Thorion transparent proxy started![/green]")
+                display_status(tor_manager)
+        except Exception as e:
+            console.print(f"\n[red]✗ Failed to start: {e}[/red]")
+            sys.exit(1)
     
     elif args.stop:
         display_banner()

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ pb.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('index') }}">&larr; All playbooks</a>
+<section class="hero">
+    <h1>{{ pb.name }}</h1>
+    <p class="muted">{{ pb.description }}</p>
+    {% if pb.requires_root %}
+    <p class="warn-banner">This playbook changes host networking and needs root.
+    Launch Ragnarok with elevated privileges.</p>
+    {% endif %}
+</section>
+
+<form class="paramform" action="{{ url_for('run_page') }}" method="get">
+    <input type="hidden" name="pid" value="{{ pb.id }}">
+    {% for p in pb.params %}
+    <label class="field">
+        <span>{{ p.label or p.name }}{% if p.required %} <em>*</em>{% endif %}</span>
+        <input type="text" name="{{ p.name }}"
+               value="{{ prefill.get(p.name, p.default or '') }}"
+               placeholder="{{ p.placeholder or '' }}"
+               {% if p.required %}required{% endif %}>
+        {% if p.help %}<small class="muted">{{ p.help }}</small>{% endif %}
+    </label>
+    {% else %}
+    <p class="muted">This playbook takes no parameters.</p>
+    {% endfor %}
+
+    <div class="steps-list">
+        <h3>Steps</h3>
+        <ol>
+        {% for s in pb.steps %}
+            <li><strong>{{ s.name or s.uses }}</strong> <code>{{ s.uses }}</code>
+            {% if s.when %}<span class="pill">when {{ s.when }}</span>{% endif %}</li>
+        {% endfor %}
+        </ol>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Run playbook</button>
+</form>
+{% endblock %}

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Running: {{ name }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('index') }}">&larr; All playbooks</a>
+<section class="hero">
+    <h1>Run: {{ name }}</h1>
+    <p class="muted" id="runmeta">Connecting to run stream...</p>
+</section>
+
+<section id="runs"></section>
+
+<script>
+const query = {{ query|tojson }};
+const runsEl = document.getElementById("runs");
+const metaEl = document.getElementById("runmeta");
+let currentRun = null;
+
+function statusClass(s) {
+  return "st-" + (s || "pending");
+}
+
+function addBook(name) {
+  const h = document.createElement("h2");
+  h.className = "book-head";
+  h.textContent = name;
+  runsEl.appendChild(h);
+}
+
+function startRun(ev) {
+  currentRun = document.createElement("div");
+  currentRun.className = "run-block";
+  currentRun.innerHTML = `<div class="run-title">${ev.name}
+      <span class="muted">(${ev.total_steps} steps)</span></div>
+      <ul class="stepitems"></ul>
+      <div class="run-footer"></div>`;
+  runsEl.appendChild(currentRun);
+  currentRun._steps = currentRun.querySelector(".stepitems");
+  currentRun._footer = currentRun.querySelector(".run-footer");
+  currentRun._runName = ev.run_dir.split("/").pop();
+}
+
+function stepStart(ev) {
+  if (!currentRun) return;
+  const li = document.createElement("li");
+  li.id = "step-" + currentRun._runName + "-" + ev.index;
+  li.className = "stepitem st-running";
+  li.innerHTML = `<span class="dot"></span>
+     <span class="sname">${ev.name}</span>
+     <code class="suses">${ev.uses}</code>
+     <span class="ssum">running...</span>`;
+  currentRun._steps.appendChild(li);
+}
+
+function stepEnd(ev) {
+  if (!currentRun) return;
+  let li = document.getElementById("step-" + currentRun._runName + "-" + ev.index);
+  if (!li) { stepStart(ev); li = document.getElementById("step-" + currentRun._runName + "-" + ev.index); }
+  li.className = "stepitem " + statusClass(ev.status);
+  li.querySelector(".ssum").textContent = ev.summary || ev.status;
+  if (ev.logs && ev.logs.length) {
+    const pre = document.createElement("pre");
+    pre.className = "steplog";
+    pre.textContent = ev.logs.join("\n");
+    li.appendChild(pre);
+  }
+}
+
+function endRun(ev) {
+  if (!currentRun) return;
+  const name = ev.run_dir ? ev.run_dir.split("/").pop() : currentRun._runName;
+  currentRun._footer.innerHTML =
+    `<span class="pill ${statusClass(ev.status)}">run ${ev.status}</span> ` +
+    `<a class="btn btn-small" href="/runs/${name}/report" target="_blank">Open report</a> ` +
+    `<a class="btn btn-small" href="/runs/${name}/file/manifest.json" target="_blank">Manifest</a>`;
+}
+
+const es = new EventSource("/stream?" + query);
+es.onopen = () => metaEl.textContent = "Streaming live...";
+es.onmessage = (e) => {
+  const ev = JSON.parse(e.data);
+  if (ev.kind === "book_start") addBook(ev.name);
+  else if (ev.kind === "run_start") startRun(ev);
+  else if (ev.kind === "step_start") stepStart(ev);
+  else if (ev.kind === "step_end") stepEnd(ev);
+  else if (ev.kind === "run_end") endRun(ev);
+};
+es.addEventListener("done", () => { es.close(); metaEl.textContent = "Finished."; });
+es.onerror = () => { metaEl.textContent = "Stream closed."; es.close(); };
+</script>
+{% endblock %}

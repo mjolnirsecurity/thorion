@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Ragnarok{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="{{ url_for('index') }}">
+            <span class="bolt">&#9889;</span> RAGNAROK
+        </a>
+        <span class="tagline">Security Audit &amp; Forensics Orchestrator</span>
+    </header>
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+    <footer class="footer">
+        <p>A Mjolnir Security tool, built on the Thorion Tor engine.
+        For authorized investigations only.</p>
+    </footer>
+</body>
+</html>
