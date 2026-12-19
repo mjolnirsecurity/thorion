@@ -29,13 +29,27 @@ function addBook(name) {
 function startRun(ev) {
   currentRun = document.createElement("div");
   currentRun.className = "run-block";
-  currentRun.innerHTML = `<div class="run-title">${ev.name}
-      <span class="muted">(${ev.total_steps} steps)</span></div>
-      <ul class="stepitems"></ul>
-      <div class="run-footer"></div>`;
+
+  const title = document.createElement("div");
+  title.className = "run-title";
+  title.textContent = ev.name + " ";
+  const sub = document.createElement("span");
+  sub.className = "muted";
+  sub.textContent = "(" + ev.total_steps + " steps)";
+  title.appendChild(sub);
+
+  const ul = document.createElement("ul");
+  ul.className = "stepitems";
+  const footer = document.createElement("div");
+  footer.className = "run-footer";
+
+  currentRun.appendChild(title);
+  currentRun.appendChild(ul);
+  currentRun.appendChild(footer);
   runsEl.appendChild(currentRun);
-  currentRun._steps = currentRun.querySelector(".stepitems");
-  currentRun._footer = currentRun.querySelector(".run-footer");
+
+  currentRun._steps = ul;
+  currentRun._footer = footer;
   currentRun._runName = ev.run_dir.split("/").pop();
 }
 
@@ -44,10 +58,23 @@ function stepStart(ev) {
   const li = document.createElement("li");
   li.id = "step-" + currentRun._runName + "-" + ev.index;
   li.className = "stepitem st-running";
-  li.innerHTML = `<span class="dot"></span>
-     <span class="sname">${ev.name}</span>
-     <code class="suses">${ev.uses}</code>
-     <span class="ssum">running...</span>`;
+
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  const sname = document.createElement("span");
+  sname.className = "sname";
+  sname.textContent = ev.name || ev.uses;
+  const suses = document.createElement("code");
+  suses.className = "suses";
+  suses.textContent = ev.uses;
+  const ssum = document.createElement("span");
+  ssum.className = "ssum";
+  ssum.textContent = "running...";
+
+  li.appendChild(dot);
+  li.appendChild(sname);
+  li.appendChild(suses);
+  li.appendChild(ssum);
   currentRun._steps.appendChild(li);
 }
 
@@ -67,11 +94,27 @@ function stepEnd(ev) {
 
 function endRun(ev) {
   if (!currentRun) return;
-  const name = ev.run_dir ? ev.run_dir.split("/").pop() : currentRun._runName;
-  currentRun._footer.innerHTML =
-    `<span class="pill ${statusClass(ev.status)}">run ${ev.status}</span> ` +
-    `<a class="btn btn-small" href="/runs/${name}/report" target="_blank">Open report</a> ` +
-    `<a class="btn btn-small" href="/runs/${name}/file/manifest.json" target="_blank">Manifest</a>`;
+  const name = encodeURIComponent(ev.run_dir ? ev.run_dir.split("/").pop() : currentRun._runName);
+  currentRun._footer.innerHTML = "";
+
+  const pill = document.createElement("span");
+  pill.className = "pill " + statusClass(ev.status);
+  pill.textContent = "run " + ev.status;
+  currentRun._footer.appendChild(pill);
+
+  const links = [
+    ["Open report", "/runs/" + name + "/report", true, "btn btn-small"],
+    ["Manifest", "/runs/" + name + "/file/manifest.json", true, "btn btn-small"],
+    ["Download Evidence .zip", "/runs/" + name + "/bundle", false, "btn btn-small btn-primary"],
+  ];
+  for (const [label, href, blank, cls] of links) {
+    const a = document.createElement("a");
+    a.className = cls;
+    a.href = href;
+    a.textContent = label;
+    if (blank) a.target = "_blank";
+    currentRun._footer.appendChild(a);
+  }
 }
 
 const es = new EventSource("/stream?" + query);

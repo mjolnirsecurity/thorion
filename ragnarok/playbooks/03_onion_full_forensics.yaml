@@ -1,0 +1,72 @@
+id: onion_full_forensics
+name: Full Torify -> Onion Audit -> Forensics Sweep
+category: onion
+description: >
+  End-to-end hardened workflow: enables nftables transparent proxy (preserving
+  SSH & Docker), verifies zero leaks, runs full .onion OPSEC/VA/IOC/screenshot
+  collection, cleanly stops transparent proxy, optionally runs direct ping/nmap
+  ONLY if a clearnet IP leaked AND direct scanning is authorized, then builds
+  a hashed forensic evidence bundle.
+requires_root: true
+params:
+  - name: onion_url
+    label: Onion address
+    required: true
+    placeholder: example...onion
+  - name: exit_country
+    label: Tor exit country (optional)
+    required: false
+    placeholder: "us, de, nl, ch ..."
+    help: Optional two-letter country code for Tor exit node pinning.
+  - name: allow_direct_scan
+    label: Allow direct ping/nmap if a clearnet IP leaks (yes/no)
+    required: false
+    default: "no"
+    help: Direct network scans are non-anonymized and require explicit target authorization.
+steps:
+  - uses: tor.start
+    name: Start nftables transparent proxy (torify)
+    with:
+      country: "{{ params.exit_country }}"
+  - uses: tor.status
+    name: Verify transparent Tor exit & anonymity
+  - uses: onion.reachability
+    name: Probe .onion service over Tor
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.opsec_audit
+    name: Audit security headers, clearnet refs & favicon
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.leak_scan
+    name: Detect leaked clearnet IP
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.crawl_iocs
+    name: Extract forensic IOCs
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.nuclei
+    name: Run Nuclei VA templates over Tor
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: forensics.screenshot
+    name: Capture headless screenshot over Tor
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: tor.stop
+    name: Stop transparent proxy & restore direct network
+  - uses: net.ping
+    name: Ping leaked clearnet IP (direct, authorized only)
+    when: context.leaked_ip and params.allow_direct_scan
+    with:
+      target: "{{ context.leaked_ip }}"
+  - uses: net.nmap
+    name: Service scan leaked clearnet IP (direct, authorized only)
+    when: context.leaked_ip and params.allow_direct_scan
+    with:
+      target: "{{ context.leaked_ip }}"
+      top_ports: 1000
+      timeout: 600
+  - uses: forensics.collect
+    name: Hash evidence & package forensic bundle

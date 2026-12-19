@@ -1,0 +1,45 @@
+id: onion_va_audit
+name: Onion Vulnerability Assessment (Nuclei + OPSEC)
+category: onion
+description: >
+  Full vulnerability assessment of an authorized .onion target over Tor SOCKS5h:
+  reachability, OPSEC/header audit, clearnet IP leak detection, Nuclei CVE &
+  misconfiguration scan over Tor, headless screenshot, and hashed forensic report.
+requires_root: false
+params:
+  - name: onion_url
+    label: Onion address
+    required: true
+    placeholder: example...onion
+    help: Authorized .onion service to assess.
+  - name: nuclei_tags
+    label: Nuclei tags (optional)
+    required: false
+    default: "cve,misconfig,exposure,headers,ssl"
+    help: Comma-separated Nuclei template tags.
+steps:
+  - uses: tor.status
+    name: Verify Tor proxy status
+  - uses: onion.reachability
+    name: Probe .onion service over Tor
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.opsec_audit
+    name: Audit security headers & clearnet resource leaks
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.leak_scan
+    name: Scan for leaked clearnet IPs
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.nuclei
+    name: Run Nuclei VA templates over Tor
+    with:
+      url: "{{ params.onion_url }}"
+      tags: "{{ params.nuclei_tags }}"
+  - uses: forensics.screenshot
+    name: Capture headless browser screenshot over Tor
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: forensics.collect
+    name: Hash evidence & package forensic bundle
