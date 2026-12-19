@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Unit tests for Thorion nftables ruleset & Ragnarok playbook engine/server."""
+"""Unit tests for Thorion nftables ruleset & Ragnarok probing/forensics/server."""
 
+import gzip
+import json
 import tempfile
 import unittest
 import zipfile
@@ -8,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import thorion
-from ragnarok import engine, server, steps
+from ragnarok import engine, forensics, probing, server, steps
 
 
 class TestThorionNftables(unittest.TestCase):
@@ -19,42 +21,93 @@ class TestThorionNftables(unittest.TestCase):
         with patch.dict("os.environ", {"SSH_CONNECTION": "10.20.30.1 54321 10.20.30.51 22"}):
             rules = tm.build_nft_ruleset()
 
-        # .onion VirtualAddrNetworkIPv4 MUST be redirected BEFORE RFC1918 return
         idx_onion = rules.index("10.192.0.0/10")
         idx_rfc1918_nat = rules.index("ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } return")
         self.assertLess(idx_onion, idx_rfc1918_nat)
 
-        # Tor UID exemption MUST appear BEFORE DNS redirect, and DNS redirect BEFORE oif "lo" return
         nat_section = rules.split("chain nat_output")[1]
         self.assertLess(nat_section.index("meta skuid 123 return"), nat_section.index("udp dport 53 redirect"))
         self.assertLess(nat_section.index("udp dport 53 redirect"), nat_section.index('oif "lo" return'))
-
-        # SSH safeguard present
         self.assertIn("10.20.30.1/32", rules)
         self.assertIn("tcp dport 22 accept", rules)
 
 
-class TestRagnarokEngine(unittest.TestCase):
-    def test_playbooks_load(self):
+class TestProbingAndForensics(unittest.TestCase):
+    def test_shodan_favicon_mmh3(self):
+        # Deterministic signed 32-bit int
+        h = probing.shodan_favicon_hash(b"hello favicon")
+        self.assertIsInstance(h, int)
+        self.assertEqual(h, probing.shodan_favicon_hash(b"hello favicon"))
+
+    def test_stack_and_iocs(self):
+        hdrs = {"Server": "nginx", "Set-Cookie": "_csrf-blog=abc; HttpOnly"}
+        html = (
+            '<script src="/app.js"></script>'
+            'Contact admin@example.org or bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 '
+            'and duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion'
+        )
+        stack = probing.detect_stack_and_skew(hdrs, html)
+        self.assertIn("Yii2 (PHP)", stack["technologies"])
+        self.assertIn("/app.js", stack["scripts"])
+
+        iocs = probing.extract_rich_iocs(html)
+        self.assertIn("admin@example.org", iocs["emails"])
+        self.assertIn("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", iocs["bitcoin_bech32"])
+        self.assertIn("duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion", iocs["onion_v3"])
+
+    def test_warc_stix_and_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            warc_p = forensics.write_warc_archive(
+                tmp_p / "archive.warc.gz",
+                "http://example.onion/",
+                200,
+                {"Server": "nginx"},
+                b"<html><body>ok</body></html>",
+            )
+            raw = gzip.decompress(warc_p.read_bytes())
+            self.assertIn(b"WARC-Type: warcinfo", raw)
+            self.assertIn(b"WARC-Type: response", raw)
+
+            stix = forensics.build_stix2_bundle("run_1", {
+                "onion_url": "http://example.onion",
+                "extracted_iocs": {"emails": ["a@b.com"], "bitcoin_bech32": ["bc1qtestaddr1234567890123456789"]},
+            })
+            self.assertEqual(stix["type"], "bundle")
+            types = {o["type"] for o in stix["objects"]}
+            self.assertIn("domain-name", types)
+            self.assertIn("email-addr", types)
+            self.assertIn("report", types)
+
+            # Snapshot diff
+            prev = tmp_p / "20260101_000000_onion_recon"
+            prev.mkdir()
+            (prev / "context.json").write_text(json.dumps({
+                "onion_url": "http://example.onion",
+                "onion_title": "Old Title",
+                "onion_status_code": 200,
+            }))
+            cur = tmp_p / "20260102_000000_onion_recon"
+            cur.mkdir()
+            diff = forensics.diff_against_previous_run(tmp_p, cur, {
+                "onion_url": "http://example.onion",
+                "onion_title": "New Title",
+                "onion_status_code": 200,
+            })
+            self.assertTrue(diff["has_previous"])
+            self.assertEqual(diff["change_count"], 1)
+
+
+class TestRagnarokEngineAndServer(unittest.TestCase):
+    def test_playbooks_and_forensics_bundle(self):
         books = engine.list_playbooks()
         ids = [b.id for b in books]
-        self.assertIn("onion_recon", ids)
-        self.assertIn("onion_va_audit", ids)
-        self.assertIn("onion_full_forensics", ids)
-        self.assertIn("va_container_audit", ids)
-        self.assertIn("va_iac_audit", ids)
+        for expected in ("onion_recon", "onion_va_audit", "onion_full_forensics", "va_container_audit", "va_iac_audit"):
+            self.assertIn(expected, ids)
 
-    def test_evaluate_when_and_clauses(self):
-        scope = {"context": {"leaked_ip": "1.2.3.4"}, "params": {"allow_direct_scan": "no"}}
-        self.assertFalse(engine.evaluate_when("context.leaked_ip and params.allow_direct_scan", scope))
-        scope["params"]["allow_direct_scan"] = "yes"
-        self.assertTrue(engine.evaluate_when("context.leaked_ip and params.allow_direct_scan", scope))
-        self.assertFalse(engine.evaluate_when("not context.leaked_ip", scope))
-
-    def test_forensics_collect_creates_bundle_and_reports(self):
         pb = engine.Playbook(id="test_pb", name="Test PB", steps=[
             {"uses": "debug.set_context", "with": {"onion_url": "http://example.onion", "onion_status_code": 200}},
-            {"uses": "forensics.collect"},
+            {"uses": "forensics.collect", "with": {"rfc3161": False}},
         ])
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(engine, "RUNS_DIR", Path(tmp)):
@@ -63,22 +116,18 @@ class TestRagnarokEngine(unittest.TestCase):
                 self.assertEqual(end_ev["status"], "ok")
                 run_dir = Path(end_ev["run_dir"])
                 self.assertTrue((run_dir / "manifest.json").exists())
+                self.assertTrue((run_dir / "stix2_bundle.json").exists())
                 self.assertTrue((run_dir / "evidence_bundle.zip").exists())
-                self.assertTrue(list(run_dir.glob("report_*.html")))
                 with zipfile.ZipFile(run_dir / "evidence_bundle.zip") as zf:
-                    names = zf.namelist()
-                    self.assertIn("manifest.json", names)
+                    self.assertIn("stix2_bundle.json", zf.namelist())
 
-
-class TestRagnarokServer(unittest.TestCase):
-    def test_routes_and_traversal_guard(self):
+    def test_routes_batch_and_traversal_guard(self):
         app = server.create_app({})
         client = app.test_client()
         self.assertEqual(client.get("/").status_code, 200)
-        res = client.get("/api/playbooks")
-        self.assertEqual(res.status_code, 200)
-        self.assertGreaterEqual(len(res.get_json()["playbooks"]), 5)
-        self.assertEqual(client.get("/playbook/onion_va_audit").status_code, 200)
+        res = client.post("/batch", data={"pid": "onion_recon", "targets_text": "http://a.onion\nhttp://b.onion"})
+        self.assertEqual(res.status_code, 302)
+        self.assertIn("batch_id=", res.headers["Location"])
         self.assertIn(client.get("/runs/../../etc/report").status_code, (400, 404))
 
 

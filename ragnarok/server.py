@@ -2,15 +2,16 @@
 """
 Ragnarok local web server.
 
-Binds to 127.0.0.1 only and serves a UI for picking a playbook (or running all
-.onion playbooks in sequence), watching live SSE progress, and browsing/downloading
-forensic reports and evidence bundles.
+Binds to 127.0.0.1 only and serves a UI for picking a playbook (single target,
+batch target list / list.txt upload, or Run All), watching live SSE progress,
+and downloading HTML reports, STIX 2.1 bundles, manifests, and forensic .zip archives.
 """
 
 from __future__ import annotations
 
 import json
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Dict, List
 
@@ -23,13 +24,16 @@ from .steps import _is_transparent_active, _thorion_cmd
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config["RAGNAROK_CONFIG"] = {}
 
+# In-memory store for batch target lists submitted via POST /batch
+_BATCH_STORE: Dict[str, List[str]] = {}
+
 
 def _params_from_request() -> Dict[str, str]:
-    reserved = {"pid"}
+    reserved = {"pid", "batch_id"}
     return {k: v for k, v in request.args.items() if k not in reserved and v != ""}
 
 
-def _recent_runs(limit: int = 15) -> List[Dict]:
+def _recent_runs(limit: int = 20) -> List[Dict]:
     if not RUNS_DIR.exists():
         return []
     runs = []
@@ -41,6 +45,7 @@ def _recent_runs(limit: int = 15) -> List[Dict]:
             "has_report": bool(list(d.glob("report_*.html"))),
             "has_bundle": (d / "evidence_bundle.zip").exists(),
             "has_manifest": (d / "manifest.json").exists(),
+            "has_stix": (d / "stix2_bundle.json").exists(),
         })
         if len(runs) >= limit:
             break
@@ -55,6 +60,36 @@ def index():
         recent_runs=_recent_runs(),
         proxy_active=_is_transparent_active(),
     )
+
+
+@app.route("/batch", methods=["POST"])
+def batch_submit():
+    """Accept a pasted list of .onion URLs and/or uploaded list.txt file."""
+    pid = request.form.get("pid", "onion_recon")
+    raw_lines: List[str] = []
+    pasted = request.form.get("targets_text", "")
+    if pasted:
+        raw_lines.extend(pasted.splitlines())
+    uploaded = request.files.get("targets_file")
+    if uploaded and uploaded.filename:
+        raw_lines.extend(uploaded.read().decode("utf-8", errors="replace").splitlines())
+
+    targets = []
+    seen = set()
+    for line in raw_lines:
+        t = line.strip()
+        if not t or t.startswith("#"):
+            continue
+        if t not in seen:
+            seen.add(t)
+            targets.append(t)
+
+    if not targets:
+        return redirect(url_for("index"))
+
+    batch_id = uuid.uuid4().hex[:12]
+    _BATCH_STORE[batch_id] = targets
+    return redirect(url_for("run_page", pid=pid, batch_id=batch_id))
 
 
 @app.route("/playbook/<pid>")
@@ -73,10 +108,13 @@ def playbook_form(pid: str):
 @app.route("/run")
 def run_page():
     pid = request.args.get("pid", "")
+    batch_id = request.args.get("batch_id", "")
     params = _params_from_request()
     if pid != "all" and get_playbook(pid) is None:
         abort(404)
     name = "All .onion playbooks" if pid == "all" else get_playbook(pid).name
+    if batch_id and batch_id in _BATCH_STORE:
+        name = f"{name} (Batch: {len(_BATCH_STORE[batch_id])} targets)"
     query = request.query_string.decode()
     return render_template(
         "run.html",
@@ -91,6 +129,7 @@ def run_page():
 @app.route("/stream")
 def stream():
     pid = request.args.get("pid", "")
+    batch_id = request.args.get("batch_id", "")
     params = _params_from_request()
     config = app.config.get("RAGNAROK_CONFIG", {})
 
@@ -102,21 +141,33 @@ def stream():
             abort(404)
         books = [pb]
 
+    targets = _BATCH_STORE.get(batch_id) if batch_id else None
+
     def generate():
-        for pb in books:
-            if len(books) > 1:
-                yield _sse({"kind": "book_start", "name": pb.name, "id": pb.id})
-            try:
-                for event in run_playbook(pb, params, config):
-                    yield _sse(event)
-            except Exception as e:
-                yield _sse({"kind": "run_end", "playbook": pb.id,
-                            "status": "error", "error": str(e)})
+        if targets:
+            for idx, target_url in enumerate(targets, 1):
+                t_params = dict(params)
+                t_params["onion_url"] = target_url
+                for pb in books:
+                    yield _sse({"kind": "book_start", "name": f"[{idx}/{len(targets)}] {pb.name} — {target_url}", "id": pb.id})
+                    try:
+                        for event in run_playbook(pb, t_params, config):
+                            yield _sse(event)
+                    except Exception as e:
+                        yield _sse({"kind": "run_end", "playbook": pb.id, "status": "error", "error": str(e)})
+        else:
+            for pb in books:
+                if len(books) > 1:
+                    yield _sse({"kind": "book_start", "name": pb.name, "id": pb.id})
+                try:
+                    for event in run_playbook(pb, params, config):
+                        yield _sse(event)
+                except Exception as e:
+                    yield _sse({"kind": "run_end", "playbook": pb.id, "status": "error", "error": str(e)})
         yield "event: done\ndata: {}\n\n"
 
     return Response(generate(), mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-cache",
-                             "X-Accel-Buffering": "no"})
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 def _sse(obj: dict) -> str:
@@ -136,6 +187,15 @@ def run_report(run_name: str):
     if not reports:
         abort(404)
     return send_from_directory(run_dir, reports[-1].name)
+
+
+@app.route("/runs/<run_name>/stix")
+def run_stix(run_name: str):
+    run_dir = _safe_run_dir(run_name)
+    if not (run_dir / "stix2_bundle.json").exists():
+        abort(404)
+    return send_from_directory(run_dir, "stix2_bundle.json", as_attachment=True,
+                               download_name=f"{run_name}_stix2.json")
 
 
 @app.route("/runs/<run_name>/bundle")

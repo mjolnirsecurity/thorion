@@ -5,19 +5,6 @@ Ragnarok step handlers.
 Each handler takes (RunContext, params) and returns a StepResult. Handlers are
 registered with the @step("name") decorator and referenced from playbooks via
 their `uses:` field.
-
-Design notes
-------------
-* Privileged steps (tor.start, tor.stop, tor.new_identity) shell out to the
-  hardened Thorion CLI (using `sudo -n` when Ragnarok runs as an unprivileged
-  user with `/etc/sudoers.d/ragnarok`), so Flask and the browser never need to
-  run as root.
-* `.onion` security audit steps (`onion.opsec_audit`, `onion.leak_scan`,
-  `onion.crawl_iocs`, `onion.nuclei`, `forensics.screenshot`) operate strictly
-  over the Tor SOCKS5h proxy (`127.0.0.1:9050`).
-* Direct network steps (`net.ping`, `net.nmap`) act only on a discovered leaked
-  clearnet IP AFTER transparent proxy teardown and only when explicitly opted
-  in (`allow_direct_scan`), for authorized targets only.
 """
 
 from __future__ import annotations
@@ -29,7 +16,6 @@ import os
 import re
 import shutil
 import socket
-import ssl
 import subprocess
 import sys
 import time
@@ -41,9 +27,10 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
-from .engine import RunContext, StepResult, step
+from . import forensics as fr
+from . import probing as pb_mod
+from .engine import RUNS_DIR, RunContext, StepResult, step
 
-# Make the repo-root packages (utils/, osint/, thorion.py) importable.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -61,7 +48,6 @@ def _is_root() -> bool:
 
 
 def _thorion_cmd(*args: str) -> List[str]:
-    """Build command to invoke thorion.py, using `sudo -n` if not root."""
     base = [str(THORION_CLI), *args]
     if _is_root():
         return [sys.executable, *base]
@@ -129,7 +115,6 @@ def _sha256(path: Path) -> str:
 
 
 def _tor_public_ip(ctx: RunContext):
-    """Return (ip, is_tor) via the SOCKS proxy, or (None, None) on failure."""
     s = _socks_session(ctx)
     try:
         r = s.get("https://check.torproject.org/api/ip", timeout=20)
@@ -145,7 +130,6 @@ def _tor_public_ip(ctx: RunContext):
 
 
 def _transparent_public_ip():
-    """Direct request (no SOCKS) to verify transparent proxy routing."""
     try:
         r = requests.get("https://check.torproject.org/api/ip", timeout=15)
         d = r.json()
@@ -171,28 +155,22 @@ def _is_transparent_active() -> bool:
 
 @step("tor.start")
 def tor_start(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Start the Thorion transparent proxy (torify the host via nftables)."""
     if not THORION_CLI.exists():
         return StepResult(status="error", summary=f"Thorion CLI not found at {THORION_CLI}")
-
     args = ["--start"]
-    country = params.get("country")
-    if country:
-        args += ["--country", str(country)]
+    if params.get("country"):
+        args += ["--country", str(params["country"])]
     cmd = _thorion_cmd(*args)
-
     logs = [f"$ {' '.join(cmd)}"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
         return StepResult(status="error", summary="Tor start timed out after 180s", logs=logs)
-
     logs += (proc.stdout or "").splitlines()[-10:]
     if proc.returncode != 0:
         logs += (proc.stderr or "").splitlines()[-10:]
         hint = " (check /etc/sudoers.d/ragnarok or run with sudo)" if not _is_root() else ""
         return StepResult(status="error", summary=f"Failed to start transparent proxy{hint}", logs=logs)
-
     ip, is_tor = _transparent_public_ip()
     if not ip:
         ip, is_tor = _tor_public_ip(ctx)
@@ -208,13 +186,11 @@ def tor_start(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
 
 @step("tor.stop")
 def tor_stop(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    cmd = _thorion_cmd("--stop")
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    proc = subprocess.run(_thorion_cmd("--stop"), capture_output=True, text=True, timeout=120)
     status = "ok" if proc.returncode == 0 else "error"
     return StepResult(
         status=status,
-        summary="Transparent proxy stopped, direct network restored" if status == "ok"
-                else "Failed to stop proxy",
+        summary="Transparent proxy stopped, direct network restored" if status == "ok" else "Failed to stop proxy",
         data={"tor_active": False, "transparent_proxy": False},
         logs=(proc.stdout or proc.stderr or "").splitlines()[-8:],
     )
@@ -222,27 +198,24 @@ def tor_stop(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
 
 @step("tor.new_identity")
 def tor_new_identity(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    proc = subprocess.run(_thorion_cmd("--new-identity"),
-                          capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(_thorion_cmd("--new-identity"), capture_output=True, text=True, timeout=60)
     time.sleep(2)
     ip, _ = _tor_public_ip(ctx)
-    data = {"tor_ip": ip} if ip else {}
     return StepResult(
         status="ok" if proc.returncode == 0 else "warn",
         summary=f"New circuit requested{f'; exit IP now {ip}' if ip else ''}",
-        data=data,
+        data={"tor_ip": ip} if ip else {},
     )
 
 
 @step("tor.status")
 def tor_status(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Report Tor daemon status, transparent proxy state, and exit IP."""
     try:
         active = subprocess.run(["systemctl", "is-active", "tor"],
                                 capture_output=True, text=True).stdout.strip() == "active"
     except Exception:
         active = False
-
+    bootstrap = pb_mod.check_tor_bootstrap(int(ctx.config.get("tor_control_port", 9051)))
     trans_active = _is_transparent_active()
     if trans_active:
         ip, is_tor = _transparent_public_ip()
@@ -250,95 +223,201 @@ def tor_status(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     else:
         ip, is_tor = _tor_public_ip(ctx)
         mode = "socks5h"
-
     logs = [
         f"tor service active: {active}",
+        f"bootstrap progress: {f'{bootstrap}%' if bootstrap is not None else 'n/a'}",
         f"transparent proxy active: {trans_active}",
         f"exit IP ({mode}): {ip or 'unknown'}",
         f"confirmed Tor: {is_tor}",
     ]
     if not ip:
-        return StepResult(
-            status="warn",
-            summary="Tor exit IP could not be determined (is tor service started?)",
-            data={"tor_active": active, "transparent_proxy": trans_active},
-            logs=logs,
-        )
+        return StepResult(status="warn", summary="Tor exit IP could not be determined (is tor service started?)",
+                          data={"tor_active": active, "transparent_proxy": trans_active}, logs=logs)
     return StepResult(
         status="ok",
-        summary=f"Tor {'active' if active else 'inactive'} ({mode}), exit IP {ip}"
-                f"{' (confirmed)' if is_tor else ''}",
-        data={
-            "tor_active": active,
-            "transparent_proxy": trans_active,
-            "tor_ip": ip,
-            "tor_confirmed": bool(is_tor),
-        },
+        summary=f"Tor {'active' if active else 'inactive'} ({mode}), exit IP {ip}{' (confirmed)' if is_tor else ''}",
+        data={"tor_active": active, "transparent_proxy": trans_active, "tor_ip": ip, "tor_confirmed": bool(is_tor)},
         logs=logs,
     )
 
 
 # ---------------------------------------------------------------------------
-# Onion reconnaissance, OPSEC audit, VA & IOC collection
+# Onion reachability (with retry/backoff), port probe, fingerprinting & OPSEC
 # ---------------------------------------------------------------------------
 
 @step("onion.reachability")
 def onion_reachability(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Probe an .onion service over Tor SOCKS5h and archive page/headers."""
-    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    """Probe an .onion service over Tor SOCKS5h with retry/backoff for HSDir warm-up."""
+    raw_url = (params.get("url") or ctx.context.get("onion_url", "")).strip()
+    url = _normalize_url(raw_url)
     if not url:
         return StepResult(status="error", summary="No onion URL provided.")
-    timeout = int(params.get("timeout", 30))
 
+    timeout = int(params.get("timeout", 35))
+    retries = int(params.get("retries", 3))
     s = _socks_session(ctx)
-    logs = [f"GET {url} via socks5h://127.0.0.1:{_socks_port(ctx)}"]
-    start = time.time()
-    try:
-        r = s.get(url, timeout=timeout, allow_redirects=True)
-    except requests.exceptions.ConnectionError as e:
-        return StepResult(status="warn",
-                          summary="Onion unreachable (connection error). Is Tor running?",
-                          data={"onion_url": url, "onion_reachable": False},
-                          logs=logs + [str(e)[:200]])
-    except requests.exceptions.Timeout:
-        return StepResult(status="warn", summary=f"Onion timed out after {timeout}s",
-                          data={"onion_url": url, "onion_reachable": False}, logs=logs)
-    except Exception as e:
-        return StepResult(status="error", summary=f"Probe failed: {e}",
-                          data={"onion_url": url, "onion_reachable": False}, logs=logs)
+    logs: List[str] = []
 
-    elapsed = round(time.time() - start, 2)
+    resp = None
+    last_err = None
+    elapsed = 0.0
+    tried_urls = [url]
+    if not raw_url.startswith(("http://", "https://")) and url.startswith("http://"):
+        tried_urls.append("https://" + url[len("http://"):])
+
+    for attempt in range(1, retries + 1):
+        target_u = tried_urls[min(attempt - 1, len(tried_urls) - 1)] if attempt == 2 and len(tried_urls) > 1 else url
+        t0 = time.time()
+        logs.append(f"attempt {attempt}/{retries}: GET {target_u}")
+        try:
+            resp = s.get(target_u, timeout=timeout, allow_redirects=True)
+            elapsed = round(time.time() - t0, 2)
+            url = target_u
+            break
+        except Exception as e:
+            last_err = str(e)[:200]
+            logs.append(f"  failed ({round(time.time() - t0, 2)}s): {last_err}")
+            # Fail fast on 0x01 (malformed v3 address)
+            if "0x01:" in last_err:
+                break
+            if attempt < retries:
+                time.sleep(2.5)
+
+    if resp is None:
+        return StepResult(
+            status="warn",
+            summary=f"Onion unreachable after {attempt} attempt(s)",
+            data={"onion_url": url, "onion_reachable": False},
+            logs=logs,
+        )
+
     title = None
-    m = re.search(r"<title[^>]*>([^<]+)</title>", r.text, re.IGNORECASE)
+    m = re.search(r"<title[^>]*>([^<]+)</title>", resp.text, re.IGNORECASE)
     if m:
         title = m.group(1).strip()[:200]
 
-    headers = dict(r.headers)
-    html_path = _write_evidence(ctx, "onion_page.html", r.text)
+    headers = dict(resp.headers)
+    html_path = _write_evidence(ctx, "onion_page.html", resp.content, binary=True)
     hdr_path = _write_evidence(ctx, "onion_headers.json", headers)
 
     data = {
         "onion_url": url,
-        "onion_final_url": r.url,
-        "onion_reachable": r.status_code < 500,
-        "onion_status_code": r.status_code,
+        "onion_final_url": resp.url,
+        "onion_reachable": resp.status_code < 500,
+        "onion_status_code": resp.status_code,
         "onion_response_time": elapsed,
         "onion_title": title,
         "onion_headers": headers,
-        "onion_html": r.text,
+        "onion_html": resp.text,
         "onion_server": headers.get("Server"),
+        "onion_content_sha256": hashlib.sha256(resp.content).hexdigest(),
     }
-    logs += [
-        f"status {r.status_code} in {elapsed}s",
-        f"final URL: {r.url}",
-        f"title: {title or 'n/a'}",
-        f"server: {headers.get('Server', 'n/a')}",
-    ]
+    logs += [f"status {resp.status_code} in {elapsed}s ({len(resp.content)} bytes)", f"title: {title or 'n/a'}"]
     return StepResult(
-        status="ok" if r.status_code == 200 else "warn",
-        summary=f"{url} -> HTTP {r.status_code}{f' ({title})' if title else ''} in {elapsed}s",
+        status="ok" if resp.status_code == 200 else "warn",
+        summary=f"{url} -> HTTP {resp.status_code}{f' ({title})' if title else ''} in {elapsed}s",
         data=data,
         artifacts=[html_path, hdr_path],
+        logs=logs,
+    )
+
+
+@step("onion.port_probe")
+def onion_port_probe(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Probe common TCP ports on the .onion hidden service over Tor SOCKS5."""
+    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    host = urlparse(url).hostname
+    if not host:
+        return StepResult(status="error", summary="No valid .onion hostname.")
+
+    ports = params.get("ports") or pb_mod.DEFAULT_ONION_PORTS
+    if isinstance(ports, str):
+        ports = [int(p.strip()) for p in ports.split(",") if p.strip().isdigit()]
+
+    results = pb_mod.probe_onion_ports(host, ports=ports, socks_port=_socks_port(ctx))
+    open_ports = [r for r in results if r["open"]]
+    path = _write_evidence(ctx, "onion_ports.json", {"host": host, "results": results})
+    logs = [
+        f"port {r['port']}: OPEN ({r.get('connect_ms')}ms) {r.get('banner') or ''}".strip()
+        for r in open_ports
+    ]
+    return StepResult(
+        status="ok",
+        summary=f"Hidden service ports open: {[r['port'] for r in open_ports] or 'none'} (of {len(ports)} probed)",
+        data={"onion_open_ports": open_ports},
+        artifacts=[path],
+        logs=logs or ["no open ports detected"],
+    )
+
+
+@step("onion.fingerprint")
+def onion_fingerprint(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Extract favicon mmh3/SHA-256, TLS cert SANs/fp, clock skew, 404 hash & tech stack."""
+    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    host = urlparse(url).hostname
+    if not host:
+        return StepResult(status="error", summary="No valid .onion URL.")
+
+    s = _socks_session(ctx)
+    headers = ctx.context.get("onion_headers") or {}
+    html = ctx.context.get("onion_html") or ""
+    stack_info = pb_mod.detect_stack_and_skew(headers, html)
+
+    # Favicon mmh3 + SHA-256
+    favicon_mmh3 = None
+    favicon_sha256 = None
+    try:
+        fr_resp = s.get(urljoin(url, "/favicon.ico"), timeout=15)
+        if fr_resp.status_code == 200 and fr_resp.content:
+            favicon_mmh3 = pb_mod.shodan_favicon_hash(fr_resp.content)
+            favicon_sha256 = hashlib.sha256(fr_resp.content).hexdigest()
+            _write_evidence(ctx, "favicon.ico", fr_resp.content, binary=True)
+    except Exception:
+        pass
+
+    # 404 error-page fingerprint
+    err404_sha256 = None
+    try:
+        r404 = s.get(url.rstrip("/") + "/ragnarok-nonexistent-404-probe", timeout=15)
+        if r404.content:
+            err404_sha256 = hashlib.sha256(r404.content).hexdigest()
+    except Exception:
+        pass
+
+    # TLS certificate inspection (if HTTPS or port 443 open)
+    tls_info = None
+    open_port_nums = {p["port"] for p in (ctx.context.get("onion_open_ports") or [])}
+    if url.startswith("https://") or 443 in open_port_nums:
+        tls_info = pb_mod.inspect_onion_tls(host, port=443, socks_port=_socks_port(ctx))
+
+    fp = {
+        "onion_url": url,
+        "favicon_mmh3": favicon_mmh3,
+        "favicon_sha256": favicon_sha256,
+        "error_404_sha256": err404_sha256,
+        "tls": tls_info,
+        **stack_info,
+    }
+    path = _write_evidence(ctx, "fingerprint.json", fp)
+    logs = [
+        f"stack: {', '.join(stack_info['technologies']) or 'unknown'}",
+        f"favicon mmh3 (Shodan): {favicon_mmh3}",
+        f"clock skew: {stack_info['clock_skew_seconds']}s",
+        f"scripts: {len(stack_info['scripts'])}, api paths: {len(stack_info['api_paths'])}",
+    ]
+    if tls_info:
+        logs.append(f"TLS {tls_info.get('protocol')} sha256={tls_info.get('sha256', '')[:16]}... clearnet SANs={tls_info.get('clearnet_sans')}")
+
+    return StepResult(
+        status="warn" if (tls_info and tls_info.get("clearnet_sans")) else "ok",
+        summary=f"Fingerprint: {len(stack_info['technologies'])} tech clue(s), favicon mmh3={favicon_mmh3}, skew={stack_info['clock_skew_seconds']}s",
+        data={
+            "fingerprint": fp,
+            "favicon_mmh3": favicon_mmh3,
+            "favicon_sha256": favicon_sha256,
+            "tls_info": tls_info,
+        },
+        artifacts=[path],
         logs=logs,
     )
 
@@ -353,9 +432,6 @@ _REQUIRED_SEC_HEADERS = [
 
 @step("onion.opsec_audit")
 def onion_opsec_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Audit hidden-service security headers, clearnet resource leaks, cookies,
-    metadata endpoints, and favicon hash over Tor SOCKS5h.
-    """
     url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
     if not url:
         return StepResult(status="error", summary="No onion URL provided.")
@@ -374,47 +450,28 @@ def onion_opsec_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     findings: List[Dict[str, Any]] = []
     logs: List[str] = []
 
-    # 1) Missing security headers
     for hdr, sev, msg in _REQUIRED_SEC_HEADERS:
         if hdr not in lower_hdrs:
             findings.append({"category": "headers", "severity": sev, "title": msg, "detail": hdr})
-
-    # 2) Server / technology banner & ETag disclosure
     for disc in ("server", "x-powered-by", "x-aspnet-version", "etag"):
         if disc in lower_hdrs:
-            findings.append({
-                "category": "disclosure",
-                "severity": "info",
-                "title": f"Response discloses {disc}",
-                "detail": str(lower_hdrs[disc])[:120],
-            })
+            findings.append({"category": "disclosure", "severity": "info",
+                             "title": f"Response discloses {disc}", "detail": str(lower_hdrs[disc])[:120]})
+    if lower_hdrs.get("access-control-allow-origin") == "*":
+        findings.append({"category": "cors", "severity": "medium",
+                         "title": "Wildcard CORS (Access-Control-Allow-Origin: *)", "detail": "*"})
 
-    # 3) Permissive CORS
-    acao = lower_hdrs.get("access-control-allow-origin", "")
-    if acao == "*":
-        findings.append({
-            "category": "cors",
-            "severity": "medium",
-            "title": "Wildcard CORS (Access-Control-Allow-Origin: *)",
-            "detail": acao,
-        })
-
-    # 4) Clearnet external resource references (de-anonymization risk for visitors)
     clearnet_refs = set()
     for match in re.findall(r'(?:src|href|action)=["\'](https?://[^"\']+)["\']', html or "", re.IGNORECASE):
-        host = urlparse(match).hostname or ""
-        if host and not host.endswith(".onion"):
-            clearnet_refs.add(host.lower())
+        h = urlparse(match).hostname or ""
+        if h and not h.endswith(".onion"):
+            clearnet_refs.add(h.lower())
     if clearnet_refs:
-        findings.append({
-            "category": "opsec",
-            "severity": "high",
-            "title": f"Page embeds/links {len(clearnet_refs)} clearnet host(s)",
-            "detail": ", ".join(sorted(clearnet_refs)[:15]),
-        })
+        findings.append({"category": "opsec", "severity": "high",
+                         "title": f"Page embeds/links {len(clearnet_refs)} clearnet host(s)",
+                         "detail": ", ".join(sorted(clearnet_refs)[:15])})
         logs.append(f"clearnet refs: {', '.join(sorted(clearnet_refs)[:10])}")
 
-    # 5) Common read-only metadata / misconfiguration paths
     exposed_paths = []
     for path in ("/robots.txt", "/sitemap.xml", "/.well-known/security.txt", "/.git/HEAD", "/.env"):
         try:
@@ -426,26 +483,11 @@ def onion_opsec_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
                     continue
                 exposed_paths.append(path)
                 sev = "high" if path in ("/.git/HEAD", "/.env") else "info"
-                findings.append({
-                    "category": "exposure",
-                    "severity": sev,
-                    "title": f"Accessible endpoint: {path}",
-                    "detail": f"HTTP 200 ({len(pr.text)} bytes)",
-                })
+                findings.append({"category": "exposure", "severity": sev,
+                                 "title": f"Accessible endpoint: {path}", "detail": f"HTTP 200 ({len(pr.text)} bytes)"})
                 _write_evidence(ctx, f"meta_{path.strip('/').replace('/', '_')}.txt", pr.text[:10000])
         except Exception:
             continue
-
-    # 6) Favicon fingerprint (for clearnet correlation audits)
-    favicon_sha256 = None
-    try:
-        fr = s.get(urljoin(url, "/favicon.ico"), timeout=15)
-        if fr.status_code == 200 and fr.content:
-            favicon_sha256 = hashlib.sha256(fr.content).hexdigest()
-            _write_evidence(ctx, "favicon.ico", fr.content, binary=True)
-            logs.append(f"favicon sha256: {favicon_sha256}")
-    except Exception:
-        pass
 
     audit = {
         "onion_url": url,
@@ -453,22 +495,15 @@ def onion_opsec_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         "findings": findings,
         "clearnet_resource_hosts": sorted(clearnet_refs),
         "exposed_metadata_paths": exposed_paths,
-        "favicon_sha256": favicon_sha256,
     }
     path = _write_evidence(ctx, "opsec_audit.json", audit)
     high_cnt = sum(1 for f in findings if f["severity"] in ("high", "critical"))
-    logs.append(f"total findings: {len(findings)} (high/critical: {high_cnt})")
-
     return StepResult(
         status="warn" if high_cnt else "ok",
         summary=f"OPSEC audit: {len(findings)} finding(s) ({high_cnt} high, {len(clearnet_refs)} clearnet ref(s))",
-        data={
-            "opsec_findings": findings,
-            "clearnet_resource_hosts": sorted(clearnet_refs),
-            "favicon_sha256": favicon_sha256,
-        },
+        data={"opsec_findings": findings, "clearnet_resource_hosts": sorted(clearnet_refs)},
         artifacts=[path],
-        logs=logs,
+        logs=logs + [f"total findings: {len(findings)} (high/critical: {high_cnt})"],
     )
 
 
@@ -481,7 +516,6 @@ _LEAKY_HEADERS = [
 
 @step("onion.leak_scan")
 def onion_leak_scan(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Detect a clearnet IP leaked by a misconfigured hidden service."""
     url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
     if not url:
         return StepResult(status="error", summary="No onion URL provided.")
@@ -489,16 +523,13 @@ def onion_leak_scan(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     html = ctx.context.get("onion_html")
     headers = ctx.context.get("onion_headers")
     s = _socks_session(ctx)
-
     logs: List[str] = []
     if html is None or headers is None:
         try:
             r = s.get(url, timeout=30, allow_redirects=True)
             html, headers = r.text, dict(r.headers)
         except Exception as e:
-            return StepResult(status="warn",
-                              summary="Could not fetch onion for leak analysis.",
-                              logs=[str(e)[:200]])
+            return StepResult(status="warn", summary="Could not fetch onion for leak analysis.", logs=[str(e)[:200]])
 
     candidates: Dict[str, List[str]] = {}
     host_candidates: set = set()
@@ -513,8 +544,6 @@ def onion_leak_scan(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         if k.lower() in _LEAKY_HEADERS:
             for ip in _IPV4_RE.findall(str(v)):
                 _add(ip, f"header:{k}")
-            logs.append(f"header {k}: {str(v)[:120]}")
-
     for ip in _IPV4_RE.findall(html or ""):
         _add(ip, "body")
     for host in _HOST_RE.findall(html or ""):
@@ -529,7 +558,7 @@ def onion_leak_scan(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
                 for ip in found:
                     _add(ip, f"probe:{probe}")
                 if found:
-                    logs.append(f"{probe} -> {len(found)} IP(s) in response")
+                    logs.append(f"{probe} -> {len(found)} IP(s)")
                     _write_evidence(ctx, f"probe_{probe.strip('/').replace('/', '_')}.txt", pr.text[:20000])
         except Exception:
             continue
@@ -541,24 +570,19 @@ def onion_leak_scan(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         "clearnet_host_candidates": sorted(host_candidates),
     }
     report_path = _write_evidence(ctx, "leak_report.json", leak_report)
-
     if not candidates:
         return StepResult(
             status="ok",
             summary="No clearnet IP leak detected. Service appears properly isolated.",
-            data={"leaked_ip": None, "leaked_ip_candidates": [],
-                  "leaked_hosts": sorted(host_candidates)},
+            data={"leaked_ip": None, "leaked_ip_candidates": [], "leaked_hosts": sorted(host_candidates)},
             artifacts=[report_path],
-            logs=logs + ["no globally-routable IP found in headers, body, or probes"],
+            logs=logs + ["no globally-routable IP found"],
         )
-
     ips = list(candidates)
-    primary = ips[0]
     return StepResult(
         status="warn",
-        summary=f"Possible clearnet IP leak: {primary} "
-                f"({len(ips)} candidate IP(s))",
-        data={"leaked_ip": primary,
+        summary=f"Possible clearnet IP leak: {ips[0]} ({len(ips)} candidate IP(s))",
+        data={"leaked_ip": ips[0],
               "leaked_ip_candidates": [{"ip": ip, "sources": candidates[ip]} for ip in ips],
               "leaked_hosts": sorted(host_candidates)},
         artifacts=[report_path],
@@ -568,7 +592,7 @@ def onion_leak_scan(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
 
 @step("onion.crawl_iocs")
 def onion_crawl_iocs(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Extract forensic IOCs (v3 .onion links, emails, BTC/XMR, hashes) from target."""
+    """Extract rich IOCs (v3 .onion, BTC/Bech32/XMR/ETH, PGP keys, handles, emails)."""
     url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
     html = ctx.context.get("onion_html") or ""
     if not html and url:
@@ -577,32 +601,21 @@ def onion_crawl_iocs(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         except Exception as e:
             return StepResult(status="warn", summary=f"Could not fetch page for IOC extraction: {e}")
 
-    try:
-        from osint.darkweb_osint import ContentAnalyzer
-        iocs = ContentAnalyzer.extract_indicators(html)
-    except Exception as e:
-        return StepResult(status="warn", summary=f"IOC analyzer unavailable: {e}")
-
-    # Filter onion_urls to valid v3 addresses (56 chars)
-    iocs["onion_urls"] = sorted({
-        u.lower() for u in iocs.get("onion_urls", [])
-        if re.fullmatch(r"[a-z2-7]{56}\.onion", u.lower())
-    })
+    iocs = pb_mod.extract_rich_iocs(html)
     path = _write_evidence(ctx, "iocs.json", iocs)
-    total = sum(len(v) for v in iocs.values())
-    logs = [f"{k}: {len(v)}" for k, v in iocs.items() if v]
+    non_empty = {k: len(v) for k, v in iocs.items() if v and k != "defanged_onions"}
+    total = sum(non_empty.values())
     return StepResult(
         status="ok",
-        summary=f"Extracted {total} IOC(s) across {len(logs)} categories",
+        summary=f"Extracted {total} IOC(s) ({', '.join(f'{k}={v}' for k, v in non_empty.items()) or 'none'})",
         data={"extracted_iocs": iocs},
         artifacts=[path],
-        logs=logs or ["no IOCs matched"],
+        logs=[f"{k}: {v}" for k, v in non_empty.items()] or ["no IOCs matched"],
     )
 
 
 @step("onion.nuclei")
 def onion_nuclei(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Run Nuclei VA templates against an .onion target over Tor SOCKS5h."""
     url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
     if not url:
         return StepResult(status="error", summary="No onion URL provided.")
@@ -618,20 +631,14 @@ def onion_nuclei(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     cmd = [
         "nuclei", "-u", url,
         "-proxy", f"socks5://127.0.0.1:{_socks_port(ctx)}",
-        "-tags", tags,
-        "-severity", severity,
-        "-rate-limit", rate,
-        "-c", "5",
-        "-timeout", "20",
-        "-retries", "1",
-        "-silent", "-jsonl", "-o", str(out_path),
+        "-tags", tags, "-severity", severity, "-rate-limit", rate,
+        "-c", "5", "-timeout", "20", "-retries", "1", "-silent", "-jsonl", "-o", str(out_path),
     ]
     logs = [f"$ {' '.join(cmd)}"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         logs.append(f"nuclei timed out after {timeout}s (partial results preserved)")
-        proc = None
 
     findings = []
     if out_path.exists():
@@ -651,9 +658,6 @@ def onion_nuclei(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
             except json.JSONDecodeError:
                 continue
 
-    if proc and proc.returncode != 0 and not findings:
-        logs += (proc.stderr or "").splitlines()[-6:]
-
     return StepResult(
         status="warn" if any(f["severity"] in ("high", "critical") for f in findings) else "ok",
         summary=f"Nuclei over Tor: {len(findings)} finding(s)",
@@ -663,39 +667,151 @@ def onion_nuclei(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     )
 
 
-@step("forensics.screenshot")
-def forensics_screenshot(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Capture a headless Chromium screenshot of the .onion page via Tor SOCKS5."""
+# ---------------------------------------------------------------------------
+# Forensic archival, browser capture, EXIF audit, diff, STIX & sealing
+# ---------------------------------------------------------------------------
+
+@step("forensics.warc")
+def forensics_warc(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Write ISO 28500 WARC/1.0 gzipped web archive of the captured .onion response."""
+    url = ctx.context.get("onion_url")
+    page_file = ctx.evidence_dir / "onion_page.html"
+    if not url or not page_file.exists():
+        return StepResult(status="skipped", summary="No captured HTTP response to archive in WARC.")
+
+    warc_path = ctx.evidence_dir / "archive.warc.gz"
+    fr.write_warc_archive(
+        out_path=warc_path,
+        url=url,
+        status_code=int(ctx.context.get("onion_status_code") or 200),
+        resp_headers=ctx.context.get("onion_headers") or {},
+        body_bytes=page_file.read_bytes(),
+    )
+    return StepResult(
+        status="ok",
+        summary=f"Archived ISO 28500 WARC ({warc_path.stat().st_size // 1024} KB)",
+        data={"warc_file": warc_path.name},
+        artifacts=[str(warc_path)],
+    )
+
+
+@step("forensics.browser_capture")
+def forensics_browser_capture(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Capture headless Chromium PNG screenshot, PDF render & post-JS DOM over Tor SOCKS5."""
     url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
     if not url:
-        return StepResult(status="skipped", summary="No URL to screenshot.")
-
+        return StepResult(status="skipped", summary="No URL to capture.")
     browser = shutil.which("chromium") or shutil.which("google-chrome")
     if not browser:
-        return StepResult(status="skipped", summary="Chromium not installed; skipping screenshot.")
+        return StepResult(status="skipped", summary="Chromium not installed; skipping browser capture.")
 
-    shot_path = ctx.evidence_dir / "screenshot.png"
-    cmd = [
+    base_flags = [
         browser, "--headless", "--disable-gpu", "--no-sandbox",
         f"--proxy-server=socks5://127.0.0.1:{_socks_port(ctx)}",
-        "--window-size=1280,800",
+        "--window-size=1280,1024",
         "--virtual-time-budget=15000",
-        f"--screenshot={shot_path}",
-        url,
     ]
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
-        return StepResult(status="warn", summary="Screenshot capture timed out after 60s.")
+    artifacts: List[str] = []
+    data: Dict[str, Any] = {}
 
-    if shot_path.exists() and shot_path.stat().st_size > 0:
-        return StepResult(
-            status="ok",
-            summary=f"Captured screenshot ({shot_path.stat().st_size // 1024} KB)",
-            data={"screenshot": shot_path.name},
-            artifacts=[str(shot_path)],
-        )
-    return StepResult(status="warn", summary="Screenshot not produced (page may have failed to render).")
+    shot = ctx.evidence_dir / "screenshot.png"
+    pdf = ctx.evidence_dir / "page.pdf"
+    dom = ctx.evidence_dir / "dom_rendered.html"
+
+    try:
+        subprocess.run([*base_flags, f"--screenshot={shot}", url], capture_output=True, timeout=60)
+        if shot.exists() and shot.stat().st_size > 0:
+            artifacts.append(str(shot))
+            data["screenshot"] = shot.name
+    except Exception:
+        pass
+
+    try:
+        subprocess.run([*base_flags, f"--print-to-pdf={pdf}", url], capture_output=True, timeout=60)
+        if pdf.exists() and pdf.stat().st_size > 0:
+            artifacts.append(str(pdf))
+            data["page_pdf"] = pdf.name
+    except Exception:
+        pass
+
+    try:
+        proc = subprocess.run([*base_flags, "--dump-dom", url], capture_output=True, text=True, timeout=60)
+        if proc.stdout:
+            dom.write_text(proc.stdout, encoding="utf-8", errors="replace")
+            artifacts.append(str(dom))
+            data["dom_rendered"] = dom.name
+    except Exception:
+        pass
+
+    return StepResult(
+        status="ok" if artifacts else "warn",
+        summary=f"Browser capture produced {len(artifacts)} artifact(s) (PNG/PDF/DOM)",
+        data=data,
+        artifacts=artifacts,
+    )
+
+
+# Backwards-compatible alias for earlier playbooks
+@step("forensics.screenshot")
+def forensics_screenshot(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    return forensics_browser_capture(ctx, params)
+
+
+@step("forensics.exif_audit")
+def forensics_exif_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Download linked same-origin images/PDFs over Tor and run exiftool metadata audit."""
+    url = ctx.context.get("onion_url")
+    html = ctx.context.get("onion_html") or ""
+    if not url or not html:
+        return StepResult(status="skipped", summary="No HTML content for media metadata audit.")
+
+    res = fr.audit_embedded_media_exif(
+        base_url=url,
+        html=html,
+        session=_socks_session(ctx),
+        media_dir=ctx.evidence_dir / "media",
+        max_files=int(params.get("max_files", 8)),
+    )
+    path = _write_evidence(ctx, "exif_audit.json", res)
+    with_meta = [r for r in res["records"] if r["interesting_metadata"]]
+    return StepResult(
+        status="warn" if with_meta else "ok",
+        summary=f"EXIF audit: {res['downloaded_count']}/{res['candidates_found']} asset(s) inspected, {len(with_meta)} with metadata",
+        data={"exif_audit": res},
+        artifacts=[path],
+        logs=[f"{r['file']}: {r['interesting_metadata']}" for r in with_meta[:10]] or ["no revealing EXIF metadata found"],
+    )
+
+
+@step("forensics.diff")
+def forensics_diff(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Diff current snapshot against the most recent previous run for the same .onion."""
+    diff = fr.diff_against_previous_run(RUNS_DIR, ctx.run_dir, ctx.context)
+    path = _write_evidence(ctx, "diff_report.json", diff)
+    if not diff.get("has_previous"):
+        return StepResult(status="ok", summary="Baseline run (no previous snapshot for this target)",
+                          data={"snapshot_diff": diff}, artifacts=[path])
+    return StepResult(
+        status="warn" if diff["change_count"] > 0 else "ok",
+        summary=f"Diff vs {diff['previous_run']}: {diff['change_count']} change(s) detected",
+        data={"snapshot_diff": diff},
+        artifacts=[path],
+        logs=[json.dumps(c) for c in diff["changes"][:10]],
+    )
+
+
+@step("forensics.stix_export")
+def forensics_stix_export(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Export observed indicators and metadata as a STIX 2.1 JSON bundle."""
+    bundle = fr.build_stix2_bundle(ctx.run_dir.name, ctx.context)
+    stix_path = ctx.run_dir / "stix2_bundle.json"
+    stix_path.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+    return StepResult(
+        status="ok",
+        summary=f"Exported STIX 2.1 bundle ({len(bundle['objects'])} objects)",
+        data={"stix2_bundle": str(stix_path)},
+        artifacts=[str(stix_path)],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -704,33 +820,23 @@ def forensics_screenshot(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
 
 @step("net.ping")
 def net_ping(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """ICMP-ping a clearnet target (direct, non-anonymized)."""
     target = params.get("target") or ctx.context.get("leaked_ip")
     if not target:
         return StepResult(status="skipped", summary="No clearnet target to ping.")
     if _is_transparent_active():
-        return StepResult(status="warn",
-                          summary="Skipped direct ping: transparent proxy kill switch is active.")
+        return StepResult(status="warn", summary="Skipped direct ping: transparent proxy kill switch is active.")
     count = str(int(params.get("count", 3)))
     try:
         proc = subprocess.run(["ping", "-c", count, "-W", "2", str(target)],
                               capture_output=True, text=True, timeout=30)
-    except FileNotFoundError:
-        return StepResult(status="warn", summary="`ping` not available on this host.")
-    except subprocess.TimeoutExpired:
-        return StepResult(status="warn", summary=f"Ping to {target} timed out.")
+    except Exception as e:
+        return StepResult(status="warn", summary=f"Ping failed: {e}")
     out = proc.stdout or ""
     path = _write_evidence(ctx, f"ping_{target}.txt", out)
-    reachable = proc.returncode == 0
-    rtt = None
-    m = re.search(r"=\s*[\d.]+/([\d.]+)/", out)
-    if m:
-        rtt = m.group(1)
     return StepResult(
-        status="ok" if reachable else "warn",
-        summary=f"{target} {'reachable' if reachable else 'no ICMP reply'}"
-                f"{f', avg {rtt} ms' if rtt else ''} (direct)",
-        data={"ping_reachable": reachable, "ping_target": str(target)},
+        status="ok" if proc.returncode == 0 else "warn",
+        summary=f"{target} {'reachable' if proc.returncode == 0 else 'no ICMP reply'} (direct)",
+        data={"ping_reachable": proc.returncode == 0, "ping_target": str(target)},
         artifacts=[path],
         logs=out.splitlines()[-6:],
     )
@@ -738,44 +844,29 @@ def net_ping(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
 
 @step("net.nmap")
 def net_nmap(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Service/version scan of a clearnet target with nmap (direct, authorized only)."""
     target = params.get("target") or ctx.context.get("leaked_ip")
     if not target:
         return StepResult(status="skipped", summary="No clearnet target to scan.")
     if _is_transparent_active():
-        return StepResult(status="warn",
-                          summary="Skipped direct nmap: transparent proxy is still active.")
+        return StepResult(status="warn", summary="Skipped direct nmap: transparent proxy is still active.")
     if shutil.which("nmap") is None:
         return StepResult(status="warn", summary="nmap is not installed; skipping scan.")
 
     xml_path = ctx.evidence_dir / f"nmap_{target}.xml"
-    cmd = ["nmap", "-Pn", "-sV"]
-    if params.get("top_ports"):
-        cmd += ["--top-ports", str(int(params["top_ports"]))]
-    elif params.get("ports"):
-        cmd += ["-p", str(params["ports"])]
-    else:
-        cmd += ["--top-ports", "1000"]
-    cmd += ["-oX", str(xml_path), str(target)]
-
-    logs = [f"$ {' '.join(cmd)}", "NOTE: direct, non-anonymized scan; authorization required"]
+    cmd = ["nmap", "-Pn", "-sV", "--top-ports", str(int(params.get("top_ports", 1000))), "-oX", str(xml_path), str(target)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=int(params.get("timeout", 600)))
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=int(params.get("timeout", 600)))
     except subprocess.TimeoutExpired:
-        return StepResult(status="warn", summary=f"nmap scan of {target} timed out.", logs=logs)
+        return StepResult(status="warn", summary=f"nmap scan of {target} timed out.")
 
     txt_path = _write_evidence(ctx, f"nmap_{target}.txt", proc.stdout or "")
     open_ports = _parse_nmap_xml(xml_path)
-    logs += (proc.stdout or "").splitlines()[-15:]
     return StepResult(
         status="ok" if proc.returncode == 0 else "warn",
-        summary=f"nmap {target}: {len(open_ports)} open port(s) "
-                f"[{', '.join(str(p['port']) for p in open_ports[:10])}]" if open_ports
-                else f"nmap {target}: no open ports found",
+        summary=f"nmap {target}: {len(open_ports)} open port(s)",
         data={"nmap_target": str(target), "open_ports": open_ports},
         artifacts=[str(xml_path), txt_path],
-        logs=logs,
+        logs=(proc.stdout or "").splitlines()[-15:],
     )
 
 
@@ -803,7 +894,7 @@ def _parse_nmap_xml(xml_path: Path) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Host / Container / IaC VA wrapper steps (integrates /opt/va-playbooks/bin)
+# Host / Container / IaC VA wrappers
 # ---------------------------------------------------------------------------
 
 @step("va.container_audit")
@@ -814,15 +905,12 @@ def va_container_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     tool = shutil.which("va-container-audit")
     if not tool:
         return StepResult(status="error", summary="va-container-audit not found on PATH.")
-    out_dir = ctx.evidence_dir / "container_audit"
-    proc = subprocess.run([tool, image, str(out_dir)], capture_output=True, text=True, timeout=600)
-    logs = (proc.stdout or "").splitlines()[-15:] + (proc.stderr or "").splitlines()[-5:]
-    return StepResult(
-        status="ok" if proc.returncode == 0 else "warn",
-        summary=f"Container audit complete for {image}",
-        data={"container_image": image},
-        logs=logs,
-    )
+    proc = subprocess.run([tool, image, str(ctx.evidence_dir / "container_audit")],
+                          capture_output=True, text=True, timeout=600)
+    return StepResult(status="ok" if proc.returncode == 0 else "warn",
+                      summary=f"Container audit complete for {image}",
+                      data={"container_image": image},
+                      logs=(proc.stdout or "").splitlines()[-15:])
 
 
 @step("va.iac_audit")
@@ -833,26 +921,28 @@ def va_iac_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     tool = shutil.which("va-iac-audit")
     if not tool:
         return StepResult(status="error", summary="va-iac-audit not found on PATH.")
-    out_dir = ctx.evidence_dir / "iac_audit"
-    proc = subprocess.run([tool, repo, str(out_dir)], capture_output=True, text=True, timeout=600)
-    logs = (proc.stdout or "").splitlines()[-15:] + (proc.stderr or "").splitlines()[-5:]
-    return StepResult(
-        status="ok" if proc.returncode == 0 else "warn",
-        summary=f"IaC & SAST audit complete for {repo}",
-        data={"iac_repo": repo},
-        logs=logs,
-    )
+    proc = subprocess.run([tool, repo, str(ctx.evidence_dir / "iac_audit")],
+                          capture_output=True, text=True, timeout=600)
+    return StepResult(status="ok" if proc.returncode == 0 else "warn",
+                      summary=f"IaC & SAST audit complete for {repo}",
+                      data={"iac_repo": repo},
+                      logs=(proc.stdout or "").splitlines()[-15:])
 
 
 # ---------------------------------------------------------------------------
-# Forensics / evidence packaging / reporting
+# Forensic manifest, reports, RFC 3161 seal & evidence bundle
 # ---------------------------------------------------------------------------
 
 @step("forensics.collect")
 def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    """Hash all evidence into manifest.json, render HTML+MD+JSON reports,
-    and package a downloadable forensic evidence_bundle.zip.
+    """Hash all evidence, export STIX 2.1, render HTML/MD/JSON reports,
+    RFC 3161 timestamp manifest, and package evidence_bundle.zip.
     """
+    # Ensure STIX 2.1 bundle exists
+    stix_path = ctx.run_dir / "stix2_bundle.json"
+    if not stix_path.exists():
+        stix_path.write_text(json.dumps(fr.build_stix2_bundle(ctx.run_dir.name, ctx.context), indent=2), encoding="utf-8")
+
     manifest_items = []
     for p in sorted(ctx.evidence_dir.glob("**/*")):
         if p.is_file():
@@ -876,8 +966,13 @@ def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         "items": manifest_items,
     }
     manifest_path = ctx.run_dir / "manifest.json"
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2, default=str)
+    manifest_path.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+
+    # RFC 3161 trusted timestamping & optional GPG signing
+    ts_res = {"ok": False}
+    if params.get("rfc3161", True) and not _is_transparent_active():
+        ts_res = fr.rfc3161_timestamp(manifest_path)
+    gpg_sig = fr.gpg_detach_sign(manifest_path, params.get("gpg_key"))
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     html_path = ctx.run_dir / f"report_{stamp}.html"
@@ -889,18 +984,23 @@ def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         "playbook": ctx.playbook.name,
         "started": ctx.started,
         "ended": datetime.now().isoformat(),
+        "rfc3161_timestamp": ts_res,
+        "gpg_signature": gpg_sig,
         "context": {k: v for k, v in ctx.context.items() if k != "onion_html"},
         "manifest": manifest,
     }
     json_path.write_text(json.dumps(report_payload, indent=2, default=str), encoding="utf-8")
-    md_path.write_text(_render_markdown_report(ctx, manifest), encoding="utf-8")
-    html_path.write_text(_render_html_report(ctx, manifest), encoding="utf-8")
+    md_path.write_text(_render_markdown_report(ctx, manifest, ts_res), encoding="utf-8")
+    html_path.write_text(_render_html_report(ctx, manifest, ts_res), encoding="utf-8")
 
-    # Package forensic evidence bundle (.zip)
     bundle_path = ctx.run_dir / "evidence_bundle.zip"
+    extra_files = [manifest_path, stix_path, html_path, md_path, json_path, ctx.run_dir / "run.log"]
+    for maybe in (ts_res.get("tsq"), ts_res.get("tsr"), gpg_sig):
+        if maybe:
+            extra_files.append(Path(maybe))
     with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for fpath in [manifest_path, html_path, md_path, json_path, ctx.run_dir / "run.log"]:
-            if fpath.exists():
+        for fpath in extra_files:
+            if fpath and fpath.exists():
                 zf.write(fpath, arcname=fpath.name)
         for p in sorted(ctx.evidence_dir.glob("**/*")):
             if p.is_file():
@@ -908,57 +1008,61 @@ def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     bundle_sha = _sha256(bundle_path)
     (ctx.run_dir / "evidence_bundle.zip.sha256").write_text(f"{bundle_sha}  evidence_bundle.zip\n")
 
-    artifacts = [str(manifest_path), str(html_path), str(md_path), str(json_path), str(bundle_path)]
+    seal_note = ", RFC3161 sealed" if ts_res.get("ok") else ""
     return StepResult(
         status="ok",
-        summary=f"Hashed {len(manifest_items)} evidence item(s), wrote reports & evidence_bundle.zip",
+        summary=f"Hashed {len(manifest_items)} evidence item(s), STIX 2.1 + reports + evidence_bundle.zip{seal_note}",
         data={
             "manifest": str(manifest_path),
             "report_html": str(html_path),
-            "report_md": str(md_path),
-            "report_json": str(json_path),
+            "stix2_bundle": str(stix_path),
             "evidence_bundle": str(bundle_path),
             "evidence_bundle_sha256": bundle_sha,
+            "rfc3161_ok": bool(ts_res.get("ok")),
         },
-        artifacts=artifacts,
+        artifacts=[str(manifest_path), str(stix_path), str(html_path), str(bundle_path)],
         logs=[
             f"manifest: {manifest_path}",
-            f"report: {html_path}",
+            f"stix2: {stix_path}",
+            f"rfc3161: {'OK (' + str(ts_res.get('tsr')) + ')' if ts_res.get('ok') else ts_res.get('error', 'skipped')}",
             f"bundle: {bundle_path} (sha256: {bundle_sha[:16]}...)",
         ],
     )
 
 
-def _render_markdown_report(ctx: RunContext, manifest: Dict[str, Any]) -> str:
+def _render_markdown_report(ctx: RunContext, manifest: Dict[str, Any], ts_res: Dict[str, Any]) -> str:
     c = ctx.context
     lines = [
         f"# Ragnarok Forensic & VA Report — {ctx.playbook.name}",
         f"- **Run ID**: `{ctx.run_dir.name}`",
-        f"- **Started**: {ctx.started}",
-        f"- **Completed**: {datetime.now().isoformat()}",
         f"- **Target**: `{c.get('onion_url') or c.get('container_image') or c.get('iac_repo') or 'N/A'}`",
         f"- **Tor Exit IP**: `{c.get('tor_ip', 'N/A')}`",
+        f"- **RFC 3161 Timestamp**: `{'Verified (.tsr attached)' if ts_res.get('ok') else 'Not applied'}`",
         "",
     ]
+    if c.get("fingerprint"):
+        fp = c["fingerprint"]
+        lines += [
+            "## Infrastructure Fingerprint",
+            f"- **Technologies**: {', '.join(fp.get('technologies') or []) or 'N/A'}",
+            f"- **Favicon MurmurHash3 (Shodan)**: `{fp.get('favicon_mmh3')}` | **SHA-256**: `{fp.get('favicon_sha256')}`",
+            f"- **Clock Skew**: `{fp.get('clock_skew_seconds')}s` | **404 Hash**: `{fp.get('error_404_sha256')}`",
+            "",
+        ]
+    if c.get("onion_open_ports"):
+        lines += ["## Hidden Service Open Ports", "| Port | Connect (ms) | Banner |", "| :--- | ---: | :--- |"]
+        for p in c["onion_open_ports"]:
+            lines.append(f"| {p['port']} | {p.get('connect_ms', '')} | `{(p.get('banner') or '')[:80]}` |")
+        lines.append("")
     if c.get("opsec_findings"):
         lines += ["## OPSEC & Security Header Findings", "| Severity | Category | Finding | Detail |", "| :--- | :--- | :--- | :--- |"]
         for f in c["opsec_findings"]:
             lines.append(f"| {f['severity'].upper()} | {f['category']} | {f['title']} | `{f['detail']}` |")
         lines.append("")
-    if c.get("leaked_ip_candidates"):
-        lines += ["## Clearnet IP Leak Candidates"]
-        for cand in c["leaked_ip_candidates"]:
-            lines.append(f"- `{cand['ip']}` (via {', '.join(cand['sources'])})")
-        lines.append("")
     if c.get("nuclei_findings"):
-        lines += ["## Nuclei Vulnerability Findings", "| Severity | Template | Name | Matched |", "| :--- | :--- | :--- | :--- |"]
+        lines += ["## Nuclei VA Findings", "| Severity | Template | Name | Matched |", "| :--- | :--- | :--- | :--- |"]
         for nf in c["nuclei_findings"]:
             lines.append(f"| {nf['severity'].upper()} | `{nf['id']}` | {nf['name']} | `{nf['matched_at']}` |")
-        lines.append("")
-    if c.get("open_ports"):
-        lines += ["## Open Ports (Nmap)", "| Port | Proto | Service | Product |", "| :--- | :--- | :--- | :--- |"]
-        for p in c["open_ports"]:
-            lines.append(f"| {p['port']} | {p['protocol']} | {p.get('service') or ''} | {p.get('product') or ''} {p.get('version') or ''} |")
         lines.append("")
     lines += ["## Evidence Manifest (SHA-256)", "| File | Size | SHA-256 |", "| :--- | ---: | :--- |"]
     for item in manifest["items"]:
@@ -966,7 +1070,7 @@ def _render_markdown_report(ctx: RunContext, manifest: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _render_html_report(ctx: RunContext, manifest: Dict[str, Any]) -> str:
+def _render_html_report(ctx: RunContext, manifest: Dict[str, Any], ts_res: Dict[str, Any]) -> str:
     import html as html_mod
     esc = lambda v: html_mod.escape(str(v)) if v is not None else "N/A"
     c = ctx.context
@@ -975,19 +1079,28 @@ def _render_html_report(ctx: RunContext, manifest: Dict[str, Any]) -> str:
     sections.append(f"""
     <div class="card">
       <h2>Run Metadata</h2>
-      <p><strong>Playbook:</strong> {esc(ctx.playbook.name)}</p>
-      <p><strong>Run ID:</strong> <code>{esc(ctx.run_dir.name)}</code></p>
+      <p><strong>Playbook:</strong> {esc(ctx.playbook.name)} | <strong>Run ID:</strong> <code>{esc(ctx.run_dir.name)}</code></p>
       <p><strong>Target:</strong> <code>{esc(c.get('onion_url') or c.get('container_image') or c.get('iac_repo') or 'N/A')}</code></p>
-      <p><strong>HTTP Status:</strong> {esc(c.get('onion_status_code'))} | <strong>Title:</strong> {esc(c.get('onion_title'))}</p>
-      <p><strong>Tor Exit IP:</strong> <code>{esc(c.get('tor_ip'))}</code></p>
+      <p><strong>HTTP Status:</strong> {esc(c.get('onion_status_code'))} | <strong>Title:</strong> {esc(c.get('onion_title'))} | <strong>Tor Exit:</strong> <code>{esc(c.get('tor_ip'))}</code></p>
+      <p><strong>Chain of Custody:</strong> RFC 3161 TSA = <code>{'SEALED (.tsr)' if ts_res.get('ok') else 'Not sealed'}</code> | STIX 2.1 = <code>stix2_bundle.json</code></p>
     </div>""")
 
     if c.get("screenshot"):
         sections.append(f"""
-        <div class="card">
-          <h2>Captured Screenshot</h2>
-          <img src="/runs/{esc(ctx.run_dir.name)}/file/evidence/{esc(c['screenshot'])}" style="max-width:100%;border-radius:6px;border:1px solid #30363d;">
-        </div>""")
+        <div class="card"><h2>Captured Screenshot</h2>
+        <img src="/runs/{esc(ctx.run_dir.name)}/file/evidence/{esc(c['screenshot'])}" style="max-width:100%;border-radius:6px;border:1px solid #30363d;"></div>""")
+
+    if c.get("fingerprint"):
+        fp = c["fingerprint"]
+        sections.append(f"""
+        <div class="card"><h2>Infrastructure Fingerprint</h2>
+        <p><strong>Technologies:</strong> {esc(', '.join(fp.get('technologies') or []))}</p>
+        <p><strong>Shodan Favicon Hash (mmh3):</strong> <code>{esc(fp.get('favicon_mmh3'))}</code> | <strong>SHA-256:</strong> <code>{esc(fp.get('favicon_sha256'))}</code></p>
+        <p><strong>Clock Skew:</strong> <code>{esc(fp.get('clock_skew_seconds'))}s</code> | <strong>404 Hash:</strong> <code>{esc(fp.get('error_404_sha256'))}</code></p></div>""")
+
+    if c.get("onion_open_ports"):
+        rows = "".join(f"<tr><td>{esc(p['port'])}</td><td>{esc(p.get('connect_ms'))} ms</td><td><code>{esc((p.get('banner') or '')[:120])}</code></td></tr>" for p in c["onion_open_ports"])
+        sections.append(f"<div class='card'><h2>Hidden Service Open Ports</h2><table><tr><th>Port</th><th>Latency</th><th>Banner</th></tr>{rows}</table></div>")
 
     if c.get("opsec_findings"):
         rows = "".join(
@@ -995,9 +1108,12 @@ def _render_html_report(ctx: RunContext, manifest: Dict[str, Any]) -> str:
             f"<td>{esc(f['category'])}</td><td>{esc(f['title'])}</td><td><code>{esc(f['detail'])}</code></td></tr>"
             for f in c["opsec_findings"]
         )
-        sections.append(f"""
-        <div class="card"><h2>OPSEC &amp; Header Audit ({len(c['opsec_findings'])})</h2>
-        <table><tr><th>Severity</th><th>Category</th><th>Finding</th><th>Detail</th></tr>{rows}</table></div>""")
+        sections.append(f"<div class='card'><h2>OPSEC &amp; Header Audit ({len(c['opsec_findings'])})</h2><table><tr><th>Severity</th><th>Category</th><th>Finding</th><th>Detail</th></tr>{rows}</table></div>")
+
+    if c.get("snapshot_diff") and c["snapshot_diff"].get("has_previous"):
+        sd = c["snapshot_diff"]
+        rows = "".join(f"<li><code>{esc(json.dumps(ch))}</code></li>" for ch in sd.get("changes", []))
+        sections.append(f"<div class='card'><h2>Snapshot Diff vs {esc(sd['previous_run'])} ({sd['change_count']} change(s))</h2><ul>{rows or '<li>No changes detected</li>'}</ul></div>")
 
     if c.get("nuclei_findings"):
         rows = "".join(
@@ -1005,60 +1121,24 @@ def _render_html_report(ctx: RunContext, manifest: Dict[str, Any]) -> str:
             f"<td><code>{esc(f['id'])}</code></td><td>{esc(f['name'])}</td><td><code>{esc(f['matched_at'])}</code></td></tr>"
             for f in c["nuclei_findings"]
         )
-        sections.append(f"""
-        <div class="card"><h2>Nuclei VA Findings ({len(c['nuclei_findings'])})</h2>
-        <table><tr><th>Severity</th><th>Template</th><th>Name</th><th>Matched</th></tr>{rows}</table></div>""")
+        sections.append(f"<div class='card'><h2>Nuclei VA Findings ({len(c['nuclei_findings'])})</h2><table><tr><th>Severity</th><th>Template</th><th>Name</th><th>Matched</th></tr>{rows}</table></div>")
 
-    if c.get("leaked_ip_candidates"):
-        items = "".join(f"<li><code>{esc(x['ip'])}</code> ({esc(', '.join(x['sources']))})</li>" for x in c["leaked_ip_candidates"])
-        sections.append(f"<div class='card'><h2>Clearnet IP Leak Candidates</h2><ul>{items}</ul></div>")
+    ev_rows = "".join(f"<tr><td><code>{esc(i['filename'])}</code></td><td>{esc(i['size'])}</td><td><code>{esc(i['sha256'])}</code></td></tr>" for i in manifest["items"])
+    sections.append(f"<div class='card'><h2>Forensic Evidence Manifest ({len(manifest['items'])} items)</h2><table><tr><th>File</th><th>Bytes</th><th>SHA-256</th></tr>{ev_rows}</table></div>")
 
-    if c.get("open_ports"):
-        rows = "".join(
-            f"<tr><td>{esc(p['port'])}/{esc(p['protocol'])}</td><td>{esc(p.get('service'))}</td>"
-            f"<td>{esc(p.get('product'))} {esc(p.get('version') or '')}</td></tr>"
-            for p in c["open_ports"]
-        )
-        sections.append(f"""
-        <div class="card"><h2>Open Ports (Nmap)</h2>
-        <table><tr><th>Port</th><th>Service</th><th>Product/Version</th></tr>{rows}</table></div>""")
-
-    ev_rows = "".join(
-        f"<tr><td><code>{esc(i['filename'])}</code></td><td>{esc(i['size'])}</td><td><code>{esc(i['sha256'])}</code></td></tr>"
-        for i in manifest["items"]
-    )
-    sections.append(f"""
-    <div class="card"><h2>Forensic Evidence Manifest ({len(manifest['items'])} items)</h2>
-    <table><tr><th>File</th><th>Bytes</th><th>SHA-256</th></tr>{ev_rows}</table></div>""")
-
-    return f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><title>Ragnarok Report - {esc(ctx.run_dir.name)}</title>
-<style>
-body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;padding:2rem;line-height:1.5;}}
-.wrap{{max-width:1100px;margin:0 auto;}}
-h1,h2{{color:#58a6ff;margin-bottom:.6rem;}}
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Ragnarok Report - {esc(ctx.run_dir.name)}</title>
+<style>body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;padding:2rem;line-height:1.5;}}
+.wrap{{max-width:1100px;margin:0 auto;}}h1,h2{{color:#58a6ff;margin-bottom:.6rem;}}
 .card{{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:1.2rem;margin:1rem 0;}}
-table{{width:100%;border-collapse:collapse;font-size:.9rem;}}
-th,td{{text-align:left;padding:.5rem;border-bottom:1px solid #30363d;word-break:break-word;}}
-th{{color:#58a6ff;}}
-code{{background:#1c232c;padding:.15rem .4rem;border-radius:4px;font-size:.85rem;}}
-.sev-critical,.sev-high{{color:#f85149;font-weight:700;}}
-.sev-medium{{color:#d29922;font-weight:700;}}
-.sev-low,.sev-info{{color:#3fb950;}}
-</style></head><body><div class="wrap">
-<h1>&#9889; Ragnarok Forensic &amp; VA Report</h1>
-{''.join(sections)}
-</div></body></html>"""
+table{{width:100%;border-collapse:collapse;font-size:.9rem;}}th,td{{text-align:left;padding:.5rem;border-bottom:1px solid #30363d;word-break:break-word;}}
+th{{color:#58a6ff;}}code{{background:#1c232c;padding:.15rem .4rem;border-radius:4px;font-size:.85rem;}}
+.sev-critical,.sev-high{{color:#f85149;font-weight:700;}}.sev-medium{{color:#d29922;font-weight:700;}}.sev-low,.sev-info{{color:#3fb950;}}</style>
+</head><body><div class="wrap"><h1>&#9889; Ragnarok Forensic &amp; VA Report</h1>{''.join(sections)}</div></body></html>"""
 
-
-# ---------------------------------------------------------------------------
-# Debug / test steps
-# ---------------------------------------------------------------------------
 
 @step("debug.set_context")
 def debug_set_context(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
-    return StepResult(status="ok", summary=f"Set {len(params)} context key(s): {', '.join(params)}",
-                      data=dict(params))
+    return StepResult(status="ok", summary=f"Set {len(params)} context key(s)", data=dict(params))
 
 
 @step("debug.echo")
