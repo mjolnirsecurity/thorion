@@ -1055,7 +1055,7 @@ def display_banner():
    ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚═╝ ╚═════╝ ╚═╝  ╚═══╝
 [/bold cyan]
 [dim]Advanced Tor OSINT Investigation Framework v{version}[/dim]
-[dim cyan]A Mjolnir Security Tool for Darkweb Investigations[/dim]
+[dim cyan]A Mjolnir Security Tool for Darkweb Investigations[/dim cyan]
 """.format(version=VERSION)
     console.print(banner)
 
