@@ -1,0 +1,20 @@
+id: va_gvm_import
+name: Greenbone / OpenVAS XML Report Import & Audit Pack
+category: va
+description: >
+  Imports a Greenbone/OpenVAS XML report from kali-01 into Ragnarok's unified
+  findings normalizer, computes a posture score, and produces an Executive PDF,
+  CSV, STIX 2.1, and RFC 3161-sealed evidence bundle.
+requires_root: false
+params:
+  - name: xml_path
+    label: Path to OpenVAS/GVM XML export
+    required: true
+    placeholder: /home/kali/engagements/client/scans/gvm-report.xml
+steps:
+  - uses: va.gvm_import
+    name: Parse OpenVAS/GVM XML findings
+    with:
+      xml_path: "{{ params.xml_path }}"
+  - uses: forensics.collect
+    name: Build unified audit report, PDF, CSV & sealed bundle

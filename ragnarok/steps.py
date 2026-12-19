@@ -27,9 +27,12 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
+from . import audit as audit_mod
 from . import forensics as fr
+from . import intel as intel_mod
 from . import probing as pb_mod
-from .engine import RUNS_DIR, RunContext, StepResult, step
+from . import reporting as rpt_mod
+from .engine import RAGNAROK_HOME, RUNS_DIR, RunContext, StepResult, step
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
@@ -959,6 +962,178 @@ def va_iac_audit(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
 
 
 # ---------------------------------------------------------------------------
+# Phase 1-3: Intel correlation, Deep web audits & Enterprise VA wrappers
+# ---------------------------------------------------------------------------
+
+@step("intel.enrich")
+def intel_enrich(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Index pivots in SQLite (~/.ragnarok/index.db) for cross-target correlation
+    and optionally enrich via Shodan/VirusTotal/OTX when API keys are configured.
+    """
+    corr = intel_mod.index_and_correlate(RAGNAROK_HOME / "index.db", ctx.run_dir.name, ctx.context)
+    ext = intel_mod.enrich_external(ctx.context, ctx.config)
+    payload = {"correlation": corr, "external": ext}
+    path = _write_evidence(ctx, "intel_enrichment.json", payload)
+    matches = corr["cross_target_matches"]
+    logs = [f"indexed {corr['pivots_indexed']} pivot(s); cross-target matches: {len(matches)}"]
+    for m in matches[:10]:
+        logs.append(f"MATCH {m['pivot_type']}={m['pivot_value']} -> {len(m['matched_targets'])} other target(s)")
+    return StepResult(
+        status="warn" if matches else "ok",
+        summary=f"Intel: {corr['pivots_indexed']} pivot(s) indexed, {len(matches)} cross-target match(es)",
+        data={"intel_enrichment": payload, "cross_target_matches": matches},
+        artifacts=[path],
+        logs=logs,
+    )
+
+
+@step("audit.js_analysis")
+def audit_js_analysis(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Download same-origin JS bundles and scan for secrets, endpoints, source maps & library versions."""
+    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    html = ctx.context.get("onion_html") or ""
+    if not url or not html:
+        return StepResult(status="skipped", summary="No HTML available for JS bundle analysis.")
+    sess = _socks_session(ctx) if ".onion" in url else requests.Session()
+    res = audit_mod.analyze_js_bundles(url, html, sess, ctx.evidence_dir / "js")
+    path = _write_evidence(ctx, "js_analysis.json", res)
+    return StepResult(
+        status="warn" if res["findings"] else "ok",
+        summary=f"JS analysis: {res['scripts_analyzed']} bundle(s), {len(res['libraries_detected'])} lib(s), {len(res['findings'])} finding(s)",
+        data={"js_analysis": res, "js_findings": res["findings"]},
+        artifacts=[path],
+        logs=[f"libs: {res['libraries_detected']}", f"endpoints: {len(res['endpoints_discovered'])}"],
+    )
+
+
+@step("audit.headers_cookies_deep")
+def audit_headers_cookies_deep(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Deep cookie flag matrix and HTTP OPTIONS method exposure audit."""
+    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    headers = ctx.context.get("onion_headers") or {}
+    if not url:
+        return StepResult(status="skipped", summary="No target URL for cookie/method audit.")
+    sess = _socks_session(ctx) if ".onion" in url else requests.Session()
+    res = audit_mod.audit_headers_cookies_deep(url, headers, sess)
+    path = _write_evidence(ctx, "headers_cookies_deep.json", res)
+    return StepResult(
+        status="warn" if res["findings"] else "ok",
+        summary=f"Deep cookie/method audit: {len(res['cookies'])} cookie(s), {len(res['findings'])} finding(s)",
+        data={"headers_cookies_deep": res, "headers_cookies_findings": res["findings"]},
+        artifacts=[path],
+        logs=[f"Allow: {res['allowed_methods']}", f"findings: {len(res['findings'])}"],
+    )
+
+
+@step("audit.surface_map")
+def audit_surface_map(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Map endpoints and technologies using katana and whatweb (saving raw logs)."""
+    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    if not url:
+        return StepResult(status="skipped", summary="No target URL for surface mapping.")
+    res = audit_mod.run_surface_map(url, ctx.evidence_dir / "surface", socks_port=_socks_port(ctx))
+    path = _write_evidence(ctx, "surface_map.json", res)
+    return StepResult(
+        status="ok",
+        summary=f"Surface map: {len(res['endpoints'])} endpoint(s) discovered",
+        data={"surface_endpoints": res["endpoints"]},
+        artifacts=[path],
+        logs=res["logs"],
+    )
+
+
+@step("audit.web_baseline")
+def audit_web_baseline(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Run Nuclei, Nikto, OWASP ZAP, and testssl automatically and collect all raw logs."""
+    url = _normalize_url(params.get("url") or ctx.context.get("onion_url", ""))
+    if not url:
+        return StepResult(status="error", summary="No target URL provided for web baseline scan.")
+    res = audit_mod.run_web_scanners(
+        url=url,
+        scans_dir=ctx.evidence_dir / "scans",
+        socks_port=_socks_port(ctx),
+        run_nuclei=str(params.get("run_nuclei", "yes")).lower() not in ("no", "false", "0"),
+        run_nikto=str(params.get("run_nikto", "yes")).lower() not in ("no", "false", "0"),
+        run_zap=str(params.get("run_zap", "yes")).lower() not in ("no", "false", "0"),
+        run_testssl=str(params.get("run_testssl", "yes")).lower() not in ("no", "false", "0"),
+        nuclei_tags=str(params.get("nuclei_tags", "cve,misconfig,exposure,headers,ssl")),
+        timeout_per_tool=int(params.get("timeout", 240)),
+    )
+    path = _write_evidence(ctx, "web_baseline_summary.json", res)
+    highs = sum(1 for f in res["findings"] if f["severity"] in ("high", "critical"))
+    return StepResult(
+        status="warn" if highs else "ok",
+        summary=f"Web scanners ({', '.join(res['tools_run'])}): {len(res['findings'])} finding(s) ({highs} high/crit)",
+        data={"web_scanner_findings": res["findings"], "web_scanners_run": res["tools_run"]},
+        artifacts=[path, *res["artifacts"]],
+        logs=res["logs"],
+    )
+
+
+@step("va.external_sweep")
+def va_external_sweep(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Wrap /usr/local/bin/va-external-sweep for authorized clearnet perimeter assessments."""
+    target = (params.get("target") or "").strip()
+    if not target:
+        return StepResult(status="error", summary="No authorized target/IP/domain provided.")
+    tool = shutil.which("va-external-sweep")
+    if not tool:
+        return StepResult(status="error", summary="va-external-sweep not found on PATH.")
+    eng_dir = ctx.evidence_dir / "external_sweep"
+    eng_dir.mkdir(parents=True, exist_ok=True)
+    (eng_dir / "scope.txt").write_text(target + "\n", encoding="utf-8")
+    (eng_dir / "exclude.txt").write_text("", encoding="utf-8")
+    proc = subprocess.run([tool, str(eng_dir), "--rate", str(int(params.get("rate", 200)))],
+                          capture_output=True, text=True, timeout=900)
+    return StepResult(
+        status="ok" if proc.returncode == 0 else "warn",
+        summary=f"External VA sweep completed for {target}",
+        data={"external_target": target},
+        logs=(proc.stdout or "").splitlines()[-15:],
+    )
+
+
+@step("va.gvm_import")
+def va_gvm_import(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Import an OpenVAS/Greenbone XML report into Ragnarok's unified findings & bundle."""
+    xml_raw = (params.get("xml_path") or "").strip()
+    if not xml_raw or not Path(xml_raw).is_file():
+        return StepResult(status="error", summary=f"GVM XML report not found: {xml_raw}")
+    xml_path = Path(xml_raw)
+    findings = rpt_mod.parse_gvm_xml(xml_path)
+    shutil.copy2(xml_path, ctx.evidence_dir / xml_path.name)
+    out = _write_evidence(ctx, "gvm_findings.json", findings)
+    return StepResult(
+        status="warn" if any(f["severity"] in ("high", "critical") for f in findings) else "ok",
+        summary=f"Imported {len(findings)} Greenbone/OpenVAS finding(s)",
+        data={"gvm_findings": findings},
+        artifacts=[out],
+    )
+
+
+@step("va.cloud_posture")
+def va_cloud_posture(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
+    """Run Prowler read-only cloud security posture assessment."""
+    provider = (params.get("provider") or "aws").strip().lower()
+    profile = (params.get("profile") or "").strip()
+    tool = shutil.which("prowler")
+    if not tool:
+        return StepResult(status="error", summary="prowler not found on PATH.")
+    out_dir = ctx.evidence_dir / "cloud_prowler"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [tool, provider, "-M", "json-asff", "csv", "html", "-o", str(out_dir)]
+    if profile and provider == "aws":
+        cmd += ["-p", profile]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    return StepResult(
+        status="ok" if proc.returncode in (0, 3) else "warn",
+        summary=f"Prowler {provider} posture audit finished (exit {proc.returncode})",
+        data={"cloud_provider": provider},
+        logs=(proc.stdout or "").splitlines()[-12:],
+    )
+
+
+# ---------------------------------------------------------------------------
 # Forensic manifest, reports, RFC 3161 seal & evidence bundle
 # ---------------------------------------------------------------------------
 
@@ -1003,16 +1178,28 @@ def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
         ts_res = fr.rfc3161_timestamp(manifest_path)
     gpg_sig = fr.gpg_detach_sign(manifest_path, params.get("gpg_key"))
 
+    # Unified findings, risk/posture score, CSV & Executive PDF
+    unified_findings = rpt_mod.normalize_and_dedupe_findings(ctx.context)
+    risk = rpt_mod.compute_risk_score(unified_findings)
+    ctx.context["unified_findings"] = unified_findings
+    ctx.context["risk_score"] = risk
+
+    csv_path = ctx.run_dir / "findings.csv"
+    rpt_mod.write_findings_csv(csv_path, unified_findings)
+
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     html_path = ctx.run_dir / f"report_{stamp}.html"
     md_path = ctx.run_dir / f"report_{stamp}.md"
     json_path = ctx.run_dir / f"report_{stamp}.json"
+    pdf_path = ctx.run_dir / f"report_{stamp}.pdf"
 
     report_payload = {
         "run": ctx.run_dir.name,
         "playbook": ctx.playbook.name,
         "started": ctx.started,
         "ended": datetime.now().isoformat(),
+        "risk_score": risk,
+        "unified_findings": unified_findings,
         "rfc3161_timestamp": ts_res,
         "gpg_signature": gpg_sig,
         "context": {k: v for k, v in ctx.context.items() if k != "onion_html"},
@@ -1021,9 +1208,12 @@ def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     json_path.write_text(json.dumps(report_payload, indent=2, default=str), encoding="utf-8")
     md_path.write_text(_render_markdown_report(ctx, manifest, ts_res), encoding="utf-8")
     html_path.write_text(_render_html_report(ctx, manifest, ts_res), encoding="utf-8")
+    pdf_created = rpt_mod.render_pdf_from_html(html_path, pdf_path)
 
     bundle_path = ctx.run_dir / "evidence_bundle.zip"
-    extra_files = [manifest_path, stix_path, html_path, md_path, json_path, ctx.run_dir / "run.log"]
+    extra_files = [manifest_path, stix_path, csv_path, html_path, md_path, json_path, ctx.run_dir / "run.log"]
+    if pdf_created:
+        extra_files.append(pdf_created)
     for maybe in (ts_res.get("tsq"), ts_res.get("tsr"), gpg_sig):
         if maybe:
             extra_files.append(Path(maybe))
@@ -1038,22 +1228,27 @@ def forensics_collect(ctx: RunContext, params: Dict[str, Any]) -> StepResult:
     (ctx.run_dir / "evidence_bundle.zip.sha256").write_text(f"{bundle_sha}  evidence_bundle.zip\n")
 
     seal_note = ", RFC3161 sealed" if ts_res.get("ok") else ""
+    pdf_note = "+PDF" if pdf_created else ""
     return StepResult(
         status="ok",
-        summary=f"Hashed {len(manifest_items)} evidence item(s), STIX 2.1 + reports + evidence_bundle.zip{seal_note}",
+        summary=f"Posture {risk['posture_score']}/100 (Grade {risk['grade']}), {len(unified_findings)} finding(s), {len(manifest_items)} artifacts, HTML{pdf_note}+CSV+STIX+.zip{seal_note}",
         data={
             "manifest": str(manifest_path),
             "report_html": str(html_path),
+            "report_pdf": str(pdf_created) if pdf_created else None,
+            "findings_csv": str(csv_path),
             "stix2_bundle": str(stix_path),
             "evidence_bundle": str(bundle_path),
             "evidence_bundle_sha256": bundle_sha,
             "rfc3161_ok": bool(ts_res.get("ok")),
+            "risk_score": risk,
         },
-        artifacts=[str(manifest_path), str(stix_path), str(html_path), str(bundle_path)],
+        artifacts=[str(manifest_path), str(stix_path), str(csv_path), str(html_path), str(bundle_path)],
         logs=[
+            f"posture score: {risk['posture_score']}/100 (Grade {risk['grade']}) | {risk['counts']}",
             f"manifest: {manifest_path}",
-            f"stix2: {stix_path}",
-            f"rfc3161: {'OK (' + str(ts_res.get('tsr')) + ')' if ts_res.get('ok') else ts_res.get('error', 'skipped')}",
+            f"pdf: {pdf_created or 'skipped'}",
+            f"rfc3161: {'OK' if ts_res.get('ok') else ts_res.get('error', 'skipped')}",
             f"bundle: {bundle_path} (sha256: {bundle_sha[:16]}...)",
         ],
     )
@@ -1105,14 +1300,28 @@ def _render_html_report(ctx: RunContext, manifest: Dict[str, Any], ts_res: Dict[
     c = ctx.context
     sections = []
 
+    risk = c.get("risk_score") or {"posture_score": 100, "grade": "A", "counts": {}, "total": 0}
     sections.append(f"""
     <div class="card">
-      <h2>Run Metadata</h2>
+      <h2>Executive Summary &amp; Run Metadata</h2>
+      <p><strong>Posture Score:</strong> <code>{esc(risk.get('posture_score'))}/100 (Grade {esc(risk.get('grade'))})</code> | <strong>Unified Findings:</strong> {esc(risk.get('total'))} ({esc(risk.get('counts'))})</p>
       <p><strong>Playbook:</strong> {esc(ctx.playbook.name)} | <strong>Run ID:</strong> <code>{esc(ctx.run_dir.name)}</code></p>
-      <p><strong>Target:</strong> <code>{esc(c.get('onion_url') or c.get('container_image') or c.get('iac_repo') or 'N/A')}</code></p>
+      <p><strong>Target:</strong> <code>{esc(c.get('onion_url') or c.get('external_target') or c.get('container_image') or c.get('iac_repo') or 'N/A')}</code></p>
       <p><strong>HTTP Status:</strong> {esc(c.get('onion_status_code'))} | <strong>Title:</strong> {esc(c.get('onion_title'))} | <strong>Tor Exit:</strong> <code>{esc(c.get('tor_ip'))}</code></p>
-      <p><strong>Chain of Custody:</strong> RFC 3161 TSA = <code>{'SEALED (.tsr)' if ts_res.get('ok') else 'Not sealed'}</code> | STIX 2.1 = <code>stix2_bundle.json</code></p>
+      <p><strong>Chain of Custody:</strong> RFC 3161 TSA = <code>{'SEALED (.tsr)' if ts_res.get('ok') else 'Not sealed'}</code> | STIX 2.1 = <code>stix2_bundle.json</code> | CSV = <code>findings.csv</code></p>
     </div>""")
+
+    if c.get("unified_findings"):
+        u_rows = "".join(
+            f"<tr><td><span class='sev-{esc(f['severity'])}'>{esc(f['severity'].upper())}</span></td>"
+            f"<td>{esc(f['source'])}</td><td><code>{esc(f['id'])}</code></td><td>{esc(f['title'])}</td><td>{esc(f.get('remediation', ''))}</td></tr>"
+            for f in c["unified_findings"][:100]
+        )
+        sections.append(f"<div class='card'><h2>Unified Audit Findings ({len(c['unified_findings'])})</h2><table><tr><th>Severity</th><th>Source</th><th>ID</th><th>Title</th><th>Remediation</th></tr>{u_rows}</table></div>")
+
+    if c.get("cross_target_matches"):
+        m_items = "".join(f"<li><code>{esc(m['pivot_type'])}={esc(m['pivot_value'])}</code> matched {len(m['matched_targets'])} other target(s)</li>" for m in c["cross_target_matches"])
+        sections.append(f"<div class='card'><h2>Cross-Target Correlations</h2><ul>{m_items}</ul></div>")
 
     if c.get("screenshot"):
         sections.append(f"""

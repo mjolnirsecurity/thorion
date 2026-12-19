@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import thorion
-from ragnarok import engine, forensics, probing, server, steps
+from ragnarok import audit, engine, forensics, intel, probing, reporting, server, steps
 
 
 class TestThorionNftables(unittest.TestCase):
@@ -101,6 +101,36 @@ class TestProbingAndForensics(unittest.TestCase):
             })
             self.assertTrue(diff["has_previous"])
             self.assertEqual(diff["change_count"], 1)
+
+
+    def test_intel_correlation_and_reporting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "index.db"
+            r1 = intel.index_and_correlate(db, "run_1", {
+                "onion_url": "http://site-a.onion",
+                "fingerprint": {"favicon_mmh3": 1669177779},
+            })
+            self.assertEqual(r1["cross_target_matches"], [])
+            r2 = intel.index_and_correlate(db, "run_2", {
+                "onion_url": "http://site-b.onion",
+                "fingerprint": {"favicon_mmh3": 1669177779},
+            })
+            self.assertEqual(len(r2["cross_target_matches"]), 1)
+            self.assertEqual(r2["cross_target_matches"][0]["pivot_type"], "favicon_mmh3")
+
+            findings = reporting.normalize_and_dedupe_findings({
+                "onion_url": "http://site-b.onion",
+                "opsec_findings": [{"category": "headers", "severity": "medium", "title": "Missing CSP", "detail": "csp"}],
+                "web_scanner_findings": [
+                    {"source": "nuclei", "severity": "high", "id": "cve-1", "title": "Test High", "asset": "http://site-b.onion"},
+                    {"source": "nuclei", "severity": "high", "id": "cve-1", "title": "Test High", "asset": "http://site-b.onion"},
+                ],
+            })
+            self.assertEqual(len(findings), 2)
+            risk = reporting.compute_risk_score(findings)
+            self.assertEqual(risk["counts"]["high"], 1)
+            self.assertEqual(risk["counts"]["medium"], 1)
+            self.assertLess(risk["posture_score"], 100)
 
 
 class TestRagnarokEngineAndServer(unittest.TestCase):

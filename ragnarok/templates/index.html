@@ -67,6 +67,7 @@
         <div style="display:flex;align-items:center;gap:.6rem;padding:.55rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
             <code style="margin-right:auto;">{{ r.name }}</code>
             {% if r.has_report %}<a class="btn btn-small" href="{{ url_for('run_report', run_name=r.name) }}" target="_blank">Report</a>{% endif %}
+            {% if r.has_pdf %}<a class="btn btn-small" href="{{ url_for('run_pdf', run_name=r.name) }}">PDF</a>{% endif %}
             {% if r.has_manifest %}<a class="btn btn-small" href="{{ url_for('run_file', run_name=r.name, fname='manifest.json') }}" target="_blank">Manifest</a>{% endif %}
             {% if r.has_stix %}<a class="btn btn-small" href="{{ url_for('run_stix', run_name=r.name) }}">STIX 2.1</a>{% endif %}
             {% if r.has_bundle %}<a class="btn btn-small btn-primary" href="{{ url_for('run_bundle', run_name=r.name) }}">Evidence .zip</a>{% endif %}

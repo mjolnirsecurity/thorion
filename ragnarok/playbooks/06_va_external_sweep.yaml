@@ -1,0 +1,25 @@
+id: va_external_sweep
+name: External Perimeter VA Sweep (Nmap + httpx + testssl + Nuclei)
+category: va
+description: >
+  Runs the staged, rate-limited external vulnerability assessment pipeline
+  against an authorized IP, CIDR, or hostname and packages a unified Executive
+  PDF/HTML/CSV audit bundle.
+requires_root: false
+params:
+  - name: target
+    label: Authorized target (IP, CIDR, or domain)
+    required: true
+    placeholder: 192.0.2.10
+  - name: rate
+    label: Max packet rate (optional)
+    required: false
+    default: "200"
+steps:
+  - uses: va.external_sweep
+    name: Run external VA sweep
+    with:
+      target: "{{ params.target }}"
+      rate: "{{ params.rate }}"
+  - uses: forensics.collect
+    name: Build unified audit report, PDF, CSV & sealed bundle

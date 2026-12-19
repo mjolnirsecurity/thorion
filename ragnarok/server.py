@@ -43,6 +43,7 @@ def _recent_runs(limit: int = 20) -> List[Dict]:
         runs.append({
             "name": d.name,
             "has_report": bool(list(d.glob("report_*.html"))),
+            "has_pdf": bool(list(d.glob("report_*.pdf"))),
             "has_bundle": (d / "evidence_bundle.zip").exists(),
             "has_manifest": (d / "manifest.json").exists(),
             "has_stix": (d / "stix2_bundle.json").exists(),
@@ -187,6 +188,16 @@ def run_report(run_name: str):
     if not reports:
         abort(404)
     return send_from_directory(run_dir, reports[-1].name)
+
+
+@app.route("/runs/<run_name>/pdf")
+def run_pdf(run_name: str):
+    run_dir = _safe_run_dir(run_name)
+    pdfs = sorted(run_dir.glob("report_*.pdf"))
+    if not pdfs:
+        abort(404)
+    return send_from_directory(run_dir, pdfs[-1].name, as_attachment=True,
+                               download_name=f"{run_name}_audit_report.pdf")
 
 
 @app.route("/runs/<run_name>/stix")

@@ -104,6 +104,7 @@ function endRun(ev) {
 
   const links = [
     ["Open report", "/runs/" + name + "/report", true, "btn btn-small"],
+    ["Audit PDF", "/runs/" + name + "/pdf", false, "btn btn-small"],
     ["Manifest", "/runs/" + name + "/file/manifest.json", true, "btn btn-small"],
     ["STIX 2.1", "/runs/" + name + "/stix", false, "btn btn-small"],
     ["Download Evidence .zip", "/runs/" + name + "/bundle", false, "btn btn-small btn-primary"],

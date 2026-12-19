@@ -46,7 +46,17 @@ steps:
     with:
       url: "{{ params.onion_url }}"
   - uses: onion.opsec_audit
-    name: Audit security headers, clearnet refs & metadata paths
+    name: Audit security headers & clearnet embeds
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: audit.headers_cookies_deep
+    name: Deep cookie flags & HTTP method audit
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: audit.js_analysis
+    name: Analyze JS bundles for secrets, maps & library versions
     when: context.onion_reachable
     with:
       url: "{{ params.onion_url }}"
@@ -60,11 +70,19 @@ steps:
     when: context.onion_reachable
     with:
       url: "{{ params.onion_url }}"
-  - uses: onion.nuclei
-    name: Run Nuclei VA templates over Tor
+  - uses: audit.surface_map
+    name: Map endpoints & tech (katana + whatweb)
     when: context.onion_reachable
     with:
       url: "{{ params.onion_url }}"
+  - uses: audit.web_baseline
+    name: Run Nuclei + Nikto + OWASP ZAP + testssl (collect logs)
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: intel.enrich
+    name: Cross-run SQLite correlation & threat-intel enrichment
+    when: context.onion_reachable
   - uses: forensics.warc
     name: Archive ISO 28500 WARC transcript
     when: context.onion_reachable
