@@ -189,7 +189,7 @@
                 <tr>
                     <td><strong>9</strong></td>
                     <td>Search Darkweb (Ahmia)</td>
-                    <td>Queries the Ahmia clearnet search API, extracts .onion URLs from results, displays them in a table. Logs the search to the active session.</td>
+                    <td>Queries Ahmia through the Tor SOCKS proxy (so the search is never sent from your real IP), extracts .onion URLs from results, displays them in a table. Logs the search to the active session.</td>
                 </tr>
                 <tr>
                     <td><strong>10</strong></td>
@@ -332,6 +332,11 @@
                 to <code>~/.thorion/</code>. When you stop the proxy, these backups are restored automatically. If something goes wrong,
                 you can manually copy them back.
             </p>
+            <p style="margin-top: 0.8rem;">
+                On systems where <code>/etc/resolv.conf</code> is a symlink managed by systemd-resolved or NetworkManager,
+                Thorion replaces the symlink with a static file and prints a warning, since a managed symlink can otherwise be
+                reverted and quietly re-enable DNS leaks. Confirm with the leak test after starting.
+            </p>
         </div>
     </div>
 </section>
@@ -425,34 +430,47 @@ AvoidDiskWrites 1
         <div class="code-block"><span class="comment"># 1. Flush all existing rules</span>
 iptables -F &amp;&amp; iptables -t nat -F &amp;&amp; iptables -t mangle -F &amp;&amp; iptables -X
 
-<span class="comment"># 2. Set default policies to DROP (kill switch)</span>
-iptables -P INPUT DROP
-iptables -P FORWARD DROP
-iptables -P OUTPUT DROP
-
-<span class="comment"># 3. Allow loopback and established connections</span>
+<span class="comment"># 2. Allow loopback and established connections</span>
 iptables -A INPUT -i lo -j ACCEPT
 iptables -A OUTPUT -o lo -j ACCEPT
 iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
 
-<span class="comment"># 4. Allow the Tor process itself to reach the network</span>
+<span class="comment"># 3. Allow the Tor process itself to reach the network</span>
 iptables -A OUTPUT -m owner --uid-owner &lt;TOR_UID&gt; -j ACCEPT
 
-<span class="comment"># 5. Allow traffic to local networks (not routed through Tor)</span>
+<span class="comment"># 4. Allow traffic to local networks (not routed through Tor)</span>
 iptables -A OUTPUT -d 127.0.0.0/8 -j ACCEPT
 iptables -A OUTPUT -d 10.0.0.0/8 -j ACCEPT
 iptables -A OUTPUT -d 172.16.0.0/12 -j ACCEPT
 iptables -A OUTPUT -d 192.168.0.0/16 -j ACCEPT
 
-<span class="comment"># 6. Redirect all DNS to Tor's DNSPort</span>
+<span class="comment"># 5. Redirect all DNS to Tor's DNSPort</span>
 iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 5353
 iptables -t nat -A OUTPUT -p tcp --dport 53 -j REDIRECT --to-ports 5353
 
-<span class="comment"># 7. Redirect all TCP to Tor's TransPort</span>
+<span class="comment"># 6. Redirect all TCP to Tor's TransPort</span>
 iptables -t nat -A OUTPUT -p tcp --syn -j REDIRECT --to-ports 9040
+iptables -A OUTPUT -p tcp --dport 9040 -j ACCEPT
 
-<span class="comment"># 8. Everything else is dropped by the default DROP policy</span></div>
+<span class="comment"># 7. Drop any remaining OUTPUT traffic (kill switch)</span>
+iptables -A OUTPUT -j DROP
+
+<span class="comment"># 8. Only now flip the default policies to DROP. Applying them last</span>
+<span class="comment">#    means the host is never cut off from loopback/Tor mid-setup.</span>
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP</div>
+
+        <div class="notice info" style="margin-top: 2rem;">
+            <h4>Fail-safe startup</h4>
+            <p>
+                If any step of startup fails (Tor will not start, a rule cannot be applied),
+                Thorion automatically flushes iptables and restores the original configuration
+                before reporting the error. A partial setup can no longer strand the host behind
+                an active kill switch.
+            </p>
+        </div>
     </div>
 </section>
 

@@ -85,6 +85,7 @@
                 </p>
                 <ul style="color: var(--text-secondary); list-style: none; line-height: 2.2;">
                     <li><span class="check">&#10003;</span> Multi-engine search (Ahmia, Torch, Haystak)</li>
+                    <li><span class="check">&#10003;</span> All searches routed through the Tor SOCKS proxy (no clearnet IP exposure)</li>
                     <li><span class="check">&#10003;</span> .onion site scanning with metadata extraction</li>
                     <li><span class="check">&#10003;</span> Configurable-depth site crawling</li>
                     <li><span class="check">&#10003;</span> Technology detection (WordPress, React, etc.)</li>
@@ -161,12 +162,12 @@
             <div class="feature-card">
                 <div class="icon">&#128274;</div>
                 <h3>Kill Switch</h3>
-                <p>iptables OUTPUT policy set to DROP. Only Tor process and loopback traffic are allowed. If Tor dies, all traffic stops.</p>
+                <p>Allow rules for loopback and the Tor process are added first, then the default policies flip to DROP, so setup never locks out the host. If startup fails partway, the network is restored automatically.</p>
             </div>
             <div class="feature-card">
                 <div class="icon">&#128225;</div>
                 <h3>DNS Protection</h3>
-                <p>resolv.conf overwritten to 127.0.0.1. All UDP/TCP port 53 traffic redirected to Tor DNSPort via iptables NAT rules.</p>
+                <p>resolv.conf pointed at 127.0.0.1, with systemd-resolved/NetworkManager symlinks handled so the change is not reverted. All UDP/TCP port 53 traffic redirected to Tor DNSPort via iptables NAT rules.</p>
             </div>
             <div class="feature-card">
                 <div class="icon">&#128683;</div>
@@ -192,8 +193,39 @@
     </div>
 </section>
 
-<!-- Exit Countries -->
+<!-- Recent Hardening -->
 <section>
+    <div class="container">
+        <h2 class="section-title">Recent Hardening</h2>
+        <p class="section-subtitle">Reliability and OPSEC fixes from the latest engine review.</p>
+
+        <div class="features-grid">
+            <div class="feature-card">
+                <div class="icon">&#128272;</div>
+                <h3>No search IP leak</h3>
+                <p>The Ahmia search now runs through the Tor SOCKS proxy instead of a direct request, so a lookup can no longer expose your real IP.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128736;</div>
+                <h3>Fail-safe kill switch</h3>
+                <p>Allow rules are installed before the default policies drop, and any failure during startup restores the network automatically.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#128225;</div>
+                <h3>Managed-resolver aware DNS</h3>
+                <p>systemd-resolved and NetworkManager resolv.conf symlinks are replaced with a static file and flagged, closing a silent DNS-leak path.</p>
+            </div>
+            <div class="feature-card">
+                <div class="icon">&#9881;</div>
+                <h3>Config-driven ports</h3>
+                <p>IP and leak checks honor the configured SOCKS port, and malformed URLs are handled safely during crawling.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Exit Countries -->
+<section style="background: var(--bg-secondary);">
     <div class="container">
         <h2 class="section-title">18 Exit Countries</h2>
         <p class="section-subtitle">Choose your exit node location. Switch countries without restarting the proxy.</p>
