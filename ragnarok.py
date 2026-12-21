@@ -2,27 +2,26 @@
 """
 Ragnarok launcher.
 
-Starts the local Ragnarok web server and opens a browser to it. This is the
-target of the desktop shortcut.
+Starts the local Ragnarok web server on 127.0.0.1:7559 as the current user
+(no root needed for the web UI or browser) and opens the browser. Privileged
+Tor firewall actions delegate cleanly to Thorion via `/etc/sudoers.d/ragnarok`.
 
-    sudo ./ragnarok.py                 # start on 127.0.0.1:7559 and open browser
-    sudo ./ragnarok.py --port 8800     # custom port
-    ./ragnarok.py --no-browser         # start without opening a browser
-
-Torify playbooks change host networking and need root; OSINT-only playbooks do
-not. Run with sudo to enable the full pipeline.
+    ragnarok                       # start on 127.0.0.1:7559 and open browser
+    ragnarok --port 8800           # custom port
+    ragnarok --no-browser          # headless / SSH port-forward mode
 """
 
-import os
-import sys
-import json
 import argparse
-import threading
+import json
+import os
+import shutil
+import socket
 import subprocess
+import sys
+import threading
 import webbrowser
 from pathlib import Path
 
-# Ensure the repo root (this file's directory) is importable.
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -35,12 +34,11 @@ BANNER = r"""
  | |_) / _` |/ _` | '_ \ / _` | '__/ _ \| |/ /
  |  _ < (_| | (_| | | | | (_| | | | (_) |   <
  |_| \_\__,_|\__, |_| |_|\__,_|_|  \___/|_|\_\
-             |___/   Security Audit & Forensics Orchestrator
+             |___/   Security Audit, VA & Forensics Orchestrator
 """
 
 
 def load_config() -> dict:
-    """Reuse Thorion's config (socks/control ports) if present."""
     try:
         if CONFIG_FILE.exists():
             with open(CONFIG_FILE) as f:
@@ -50,14 +48,34 @@ def load_config() -> dict:
     return {}
 
 
+def _port_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
 def _open_browser(url: str):
-    """Open the browser. Under sudo, open it as the invoking user so it is not
-    a root-owned browser session."""
+    """Open the browser in the active desktop session."""
     sudo_user = os.environ.get("SUDO_USER")
-    if sudo_user and sudo_user != "root":
+    if sudo_user and sudo_user != "root" and hasattr(os, "geteuid") and os.geteuid() == 0:
+        env_args = []
+        for var in ("DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"):
+            val = os.environ.get(var)
+            if val:
+                env_args.append(f"{var}={val}")
         try:
-            subprocess.Popen(["sudo", "-u", sudo_user, "xdg-open", url],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(
+                ["sudo", "-u", sudo_user, "env", *env_args, "xdg-open", url],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            return
+        except Exception:
+            pass
+    if shutil.which("xdg-open"):
+        try:
+            subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         except Exception:
             pass
@@ -70,24 +88,28 @@ def _open_browser(url: str):
 def main():
     parser = argparse.ArgumentParser(description="Ragnarok web orchestrator")
     parser.add_argument("--host", default="127.0.0.1",
-                        help="bind address (default 127.0.0.1; localhost only is recommended)")
+                        help="bind address (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=7559, help="port (default 7559)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     args = parser.parse_args()
+
+    url = f"http://{args.host}:{args.port}/"
+
+    # If Ragnarok is already running on this port, just open the browser to it.
+    if _port_open(args.host, args.port):
+        print(f"[*] Ragnarok is already running at {url}")
+        if not args.no_browser:
+            _open_browser(url)
+        return
 
     try:
         from ragnarok.server import serve
     except ImportError as e:
         print(f"[!] Missing dependency: {e}\n"
-              f"    Install with: pip3 install flask pyyaml requests PySocks --break-system-packages")
+              f"    Install with: sudo apt-get install -y python3-flask python3-yaml python3-requests python3-socks")
         sys.exit(1)
 
     print(BANNER)
-    if hasattr(os, "geteuid") and os.geteuid() != 0:
-        print("[!] Not running as root: torify playbooks will be disabled.")
-        print("    Re-run with sudo for the full pipeline.\n")
-
-    url = f"http://{args.host}:{args.port}/"
     print(f"[*] Ragnarok serving at {url}")
     print("[*] Press Ctrl+C to stop.\n")
 

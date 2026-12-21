@@ -3,14 +3,13 @@
 {% block content %}
 <section class="hero">
     <h1>Choose a playbook</h1>
-    <p class="muted">Pick a single workflow, or run them all in sequence.
-    Playbooks that probe a target take an onion address below.</p>
+    <p class="muted">Pick a single security audit or forensics workflow, run all .onion playbooks on one target, or upload/paste a batch <code>list.txt</code>.</p>
 
     <form class="runall" action="{{ url_for('run_page') }}" method="get">
         <input type="hidden" name="pid" value="all">
-        <input type="text" name="onion_url" class="onion-input"
-               placeholder="optional: target .onion address for Run all">
-        <button type="submit" class="btn btn-danger">Run all</button>
+        <input type="text" name="onion_url" class="onion-input" required
+               placeholder="Target .onion address for Run All (e.g. duckduckgo...onion)">
+        <button type="submit" class="btn btn-danger">Run all .onion playbooks</button>
     </form>
 </section>
 
@@ -19,7 +18,8 @@
     <article class="card">
         <div class="card-head">
             <h2>{{ pb.name }}</h2>
-            {% if pb.requires_root %}<span class="pill pill-root">root</span>{% endif %}
+            <span class="pill">{{ pb.category }}</span>
+            {% if pb.requires_root %}<span class="pill pill-root">torify</span>{% endif %}
             <span class="pill">{{ pb.steps|length }} steps</span>
         </div>
         <p class="muted">{{ pb.description }}</p>
@@ -29,11 +29,51 @@
             {% endfor %}
         </div>
         <div class="card-actions">
-            <a class="btn" href="{{ url_for('playbook_form', pid=pb.id) }}">Configure &amp; run</a>
+            <a class="btn btn-primary" href="{{ url_for('playbook_form', pid=pb.id) }}">Configure &amp; run</a>
         </div>
     </article>
     {% else %}
     <p class="muted">No playbooks found in the playbooks/ directory.</p>
     {% endfor %}
 </section>
+
+<section style="margin-top:2rem;">
+    <h2 style="color:var(--cyan);margin-bottom:.8rem;font-size:1.3rem;">Batch Target List (<code>list.txt</code>)</h2>
+    <form class="card" action="{{ url_for('batch_submit') }}" method="post" enctype="multipart/form-data">
+        <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;margin-bottom:.8rem;">
+            <label style="font-weight:600;">Playbook:
+                <select name="pid" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:.45rem .6rem;margin-left:.4rem;">
+                    {% for pb in playbooks if pb.category == 'onion' %}
+                    <option value="{{ pb.id }}">{{ pb.name }}</option>
+                    {% endfor %}
+                    <option value="all">All .onion playbooks</option>
+                </select>
+            </label>
+            <label style="font-weight:600;">Upload <code>list.txt</code>:
+                <input type="file" name="targets_file" accept=".txt" style="margin-left:.4rem;color:var(--muted);">
+            </label>
+        </div>
+        <textarea name="targets_text" rows="4" placeholder="Or paste .onion URLs here (one per line)..."
+                  style="width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:.6rem;font-family:monospace;font-size:.88rem;margin-bottom:.8rem;"></textarea>
+        <button type="submit" class="btn btn-primary">Run batch</button>
+    </form>
+</section>
+
+{% if recent_runs %}
+<section style="margin-top:2.2rem;">
+    <h2 style="color:var(--cyan);margin-bottom:.8rem;font-size:1.3rem;">Recent Runs &amp; Forensic Evidence</h2>
+    <div class="card">
+        {% for r in recent_runs %}
+        <div style="display:flex;align-items:center;gap:.6rem;padding:.55rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+            <code style="margin-right:auto;">{{ r.name }}</code>
+            {% if r.has_report %}<a class="btn btn-small" href="{{ url_for('run_report', run_name=r.name) }}" target="_blank">Report</a>{% endif %}
+            {% if r.has_pdf %}<a class="btn btn-small" href="{{ url_for('run_pdf', run_name=r.name) }}">PDF</a>{% endif %}
+            {% if r.has_manifest %}<a class="btn btn-small" href="{{ url_for('run_file', run_name=r.name, fname='manifest.json') }}" target="_blank">Manifest</a>{% endif %}
+            {% if r.has_stix %}<a class="btn btn-small" href="{{ url_for('run_stix', run_name=r.name) }}">STIX 2.1</a>{% endif %}
+            {% if r.has_bundle %}<a class="btn btn-small btn-primary" href="{{ url_for('run_bundle', run_name=r.name) }}">Evidence .zip</a>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 {% endblock %}

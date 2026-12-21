@@ -1,0 +1,24 @@
+id: va_cloud_posture
+name: Cloud Security Posture Audit (Prowler)
+category: va
+description: >
+  Runs a read-only Prowler cloud security posture assessment (AWS/Azure/GCP)
+  and packages outputs into a hashed, timestamp-sealed audit bundle.
+requires_root: false
+params:
+  - name: provider
+    label: Cloud provider (aws, azure, gcp)
+    required: true
+    default: "aws"
+  - name: profile
+    label: AWS profile name (optional)
+    required: false
+    placeholder: security-audit-readonly
+steps:
+  - uses: va.cloud_posture
+    name: Run Prowler read-only posture scan
+    with:
+      provider: "{{ params.provider }}"
+      profile: "{{ params.profile }}"
+  - uses: forensics.collect
+    name: Hash evidence & build sealed audit bundle

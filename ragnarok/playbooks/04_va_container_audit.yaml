@@ -1,0 +1,19 @@
+id: va_container_audit
+name: Container Image SBOM & Vulnerability Audit
+category: va
+description: >
+  Runs Syft (CycloneDX SBOM), Trivy, and Grype against a container image and
+  packages all findings into a hashed forensic evidence bundle.
+requires_root: false
+params:
+  - name: image
+    label: Container image (name:tag)
+    required: true
+    placeholder: alpine:3.20
+steps:
+  - uses: va.container_audit
+    name: Run Syft + Trivy + Grype audit
+    with:
+      image: "{{ params.image }}"
+  - uses: forensics.collect
+    name: Hash evidence & package forensic bundle

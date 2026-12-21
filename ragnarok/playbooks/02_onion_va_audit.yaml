@@ -1,0 +1,94 @@
+id: onion_va_audit
+name: Onion Security Audit (Nuclei + ZAP + Nikto + Forensics)
+category: onion
+description: >
+  Automated multi-scanner security audit & forensic capture of an authorized
+  .onion target over Tor SOCKS5h: reachability, port probe, fingerprinting,
+  OPSEC/cookie/JS analysis, surface mapping (katana + whatweb), automated
+  Nuclei + Nikto + OWASP ZAP + testssl log collection, cross-target intel
+  correlation, WARC/PNG/PDF/DOM/EXIF preservation, and Executive PDF + STIX 2.1 bundle.
+requires_root: false
+params:
+  - name: onion_url
+    label: Onion address
+    required: true
+    placeholder: example...onion
+    help: Authorized .onion service to audit.
+  - name: nuclei_tags
+    label: Nuclei tags (optional)
+    required: false
+    default: "cve,misconfig,exposure,headers,ssl"
+    help: Comma-separated Nuclei template tags.
+steps:
+  - uses: tor.status
+    name: Verify Tor proxy status
+  - uses: onion.reachability
+    name: Probe .onion service over Tor (with retry)
+    with:
+      url: "{{ params.onion_url }}"
+      retries: 3
+  - uses: onion.port_probe
+    name: Probe hidden-service TCP ports
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.fingerprint
+    name: Fingerprint stack, favicon mmh3 & TLS cert
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.opsec_audit
+    name: Audit security headers & clearnet embeds
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: audit.headers_cookies_deep
+    name: Deep cookie flags & HTTP method audit
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: audit.js_analysis
+    name: Analyze JS bundles for secrets, maps & library versions
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.leak_scan
+    name: Scan for leaked clearnet IPs
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.crawl_iocs
+    name: Extract IOCs & PGP keys
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: audit.surface_map
+    name: Map endpoints & tech (katana + whatweb)
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: audit.web_baseline
+    name: Run Nuclei + Nikto + OWASP ZAP + testssl (collect logs)
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+      nuclei_tags: "{{ params.nuclei_tags }}"
+  - uses: intel.enrich
+    name: Cross-run SQLite correlation & threat-intel enrichment
+    when: context.onion_reachable
+  - uses: forensics.warc
+    name: Archive ISO 28500 WARC transcript
+    when: context.onion_reachable
+  - uses: forensics.browser_capture
+    name: Capture headless PNG, PDF & rendered DOM
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: forensics.exif_audit
+    name: Audit embedded media/document EXIF metadata
+    when: context.onion_reachable
+  - uses: forensics.diff
+    name: Diff against previous snapshot
+    when: context.onion_reachable
+  - uses: forensics.collect
+    name: Normalize findings, risk score, Executive PDF, STIX 2.1 & RFC 3161 seal

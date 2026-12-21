@@ -51,6 +51,7 @@ class Playbook:
     id: str
     name: str
     description: str = ""
+    category: str = "onion"
     requires_root: bool = False
     params: List[Dict[str, Any]] = field(default_factory=list)
     steps: List[Dict[str, Any]] = field(default_factory=list)
@@ -65,6 +66,7 @@ class Playbook:
             id=pid,
             name=raw.get("name", pid),
             description=raw.get("description", ""),
+            category=raw.get("category", "onion"),
             requires_root=bool(raw.get("requires_root", False)),
             params=raw.get("params", []) or [],
             steps=raw.get("steps", []) or [],
@@ -163,20 +165,31 @@ def evaluate_when(expr: Any, scope: Dict[str, Any]) -> bool:
     - omitted / None / "" -> always run
     - "context.leaked_ip" -> run if that path is truthy
     - "not context.leaked_ip" -> run if that path is falsy
+    - "a and b" -> run if every `and`-separated clause is truthy
     """
     if expr in (None, "", True):
         return True
     if expr is False:
         return False
     if isinstance(expr, str):
-        negate = False
-        e = expr.strip()
-        if e.lower().startswith("not "):
-            negate = True
-            e = e[4:].strip()
-        val = _resolve_path(e, scope)
-        truthy = bool(val)
-        return (not truthy) if negate else truthy
+        clauses = [c.strip() for c in re.split(r"\s+and\s+", expr.strip(), flags=re.IGNORECASE)]
+        for clause in clauses:
+            negate = False
+            e = clause
+            if e.lower().startswith("not "):
+                negate = True
+                e = e[4:].strip()
+            val = _resolve_path(e, scope)
+            if isinstance(val, str):
+                truthy = val.strip().lower() not in ("", "0", "false", "no", "off", "none")
+            else:
+                truthy = bool(val)
+            if (not truthy) if negate else (not truthy and False):
+                pass
+            res = (not truthy) if negate else truthy
+            if not res:
+                return False
+        return True
     return bool(expr)
 
 
