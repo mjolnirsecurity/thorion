@@ -1,0 +1,19 @@
+id: va_iac_audit
+name: Repository IaC & SAST Security Audit
+category: va
+description: >
+  Runs Checkov, Semgrep, Bandit, and Gosec against a local repository path and
+  packages all findings into a hashed forensic evidence bundle.
+requires_root: false
+params:
+  - name: repo_path
+    label: Local repository path
+    required: true
+    placeholder: /home/kali/projects/target-repo
+steps:
+  - uses: va.iac_audit
+    name: Run Checkov + Semgrep + Bandit + Gosec
+    with:
+      repo_path: "{{ params.repo_path }}"
+  - uses: forensics.collect
+    name: Hash evidence & package forensic bundle

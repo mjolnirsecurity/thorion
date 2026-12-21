@@ -1,0 +1,60 @@
+id: onion_recon
+name: Onion Recon, Fingerprinting & Forensics
+category: onion
+description: >
+  Fast, non-root deep recon & forensic capture of an .onion service over Tor
+  SOCKS5h: retry-aware reachability, hidden-service port probe, Shodan mmh3
+  favicon & TLS/stack fingerprinting, OPSEC/header audit, clearnet IP leak
+  scan, rich IOC & PGP extraction, WARC archival, EXIF audit, snapshot diff,
+  STIX 2.1 export, and RFC 3161 sealed forensic bundle.
+requires_root: false
+params:
+  - name: onion_url
+    label: Onion address
+    required: true
+    placeholder: duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion
+    help: The v3 .onion service to investigate. http:// is added automatically if omitted.
+steps:
+  - uses: tor.status
+    name: Check Tor SOCKS status & bootstrap
+  - uses: onion.reachability
+    name: Probe .onion service over Tor (with retry)
+    with:
+      url: "{{ params.onion_url }}"
+      retries: 3
+  - uses: onion.port_probe
+    name: Probe hidden-service TCP ports over Tor
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.fingerprint
+    name: Fingerprint stack, favicon mmh3, TLS cert & clock skew
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.opsec_audit
+    name: Audit security headers, clearnet refs & metadata paths
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.leak_scan
+    name: Detect clearnet IP leaks
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: onion.crawl_iocs
+    name: Extract IOCs (v3 onion, BTC/XMR/ETH, PGP, handles)
+    when: context.onion_reachable
+    with:
+      url: "{{ params.onion_url }}"
+  - uses: forensics.warc
+    name: Archive ISO 28500 WARC transcript
+    when: context.onion_reachable
+  - uses: forensics.exif_audit
+    name: Audit embedded media/document EXIF metadata
+    when: context.onion_reachable
+  - uses: forensics.diff
+    name: Diff against previous snapshot
+    when: context.onion_reachable
+  - uses: forensics.collect
+    name: Hash evidence, export STIX 2.1, RFC 3161 seal & zip bundle

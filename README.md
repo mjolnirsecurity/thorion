@@ -52,6 +52,66 @@ A comprehensive Tor anonymization and darkweb OSINT tool designed for legitimate
 
 ---
 
+## 🪓 Ragnarok: Web Orchestrator & Forensics
+
+Ragnarok is a local, web-driven layer on top of the Thorion engine. Instead of
+running the torify, probe, and scan steps by hand, you launch a desktop
+shortcut that opens a local web UI, pick a **playbook** (or **Run all**), and
+watch each step stream live. Results are hashed into an evidence manifest and a
+report.
+
+### The automated chain
+
+It automates the manual kalitorify, ping, copy-IP, scan workflow:
+
+```
+torify host  ->  probe .onion over Tor  ->  detect leaked clearnet IP
+             ->  ping + nmap that IP     ->  hash evidence + build report
+```
+
+**Honest note on ".onion to IP":** a correctly configured hidden service does
+not expose a routable IP, so you cannot ping an onion address or read its IP
+directly. Ragnarok instead performs *leak detection*: it inspects response
+headers, the page body, and common misconfiguration endpoints (for example
+Apache `mod_status` at `/server-status`) for a public IP that a **misconfigured**
+service leaks. When a leak is found, that IP is handed to the network tools.
+When none is found, that is the expected result for a well-configured service.
+The network scan is a **direct, non-anonymized** action and requires
+authorization for the target.
+
+### Launch
+
+```bash
+# Desktop: Applications > Ragnarok  (installed by install.sh)
+# Or from a terminal:
+sudo ragnarok                 # starts http://127.0.0.1:7559 and opens a browser
+sudo ragnarok --port 8800     # custom port
+ragnarok --no-browser         # OSINT-only playbooks (no root, no torify)
+```
+
+The server binds to `127.0.0.1` only. Torify playbooks need root; the
+OSINT-only `onion_recon` playbook runs without it (it assumes a Tor SOCKS proxy
+is already listening on `127.0.0.1:9050`).
+
+### Bundled playbooks
+
+| Playbook | Root | What it does |
+|----------|------|--------------|
+| `onion_recon` | no | Probe an onion over Tor, detect a leaked IP, write a report |
+| `torify_onion_to_scan` | yes | The full chain: torify, probe, leak-detect, ping + nmap, report |
+| `full_forensics` | yes | Thorough sweep incl. Tor exit confirmation and full service scan |
+
+Playbooks are plain YAML in `ragnarok/playbooks/`, so you can add your own. Each
+step names a handler (`uses:`), optional `with:` parameters that can reference
+earlier results via `{{ context.leaked_ip }}`, and an optional `when:` guard.
+Available step handlers: `tor.start`, `tor.stop`, `tor.status`,
+`tor.new_identity`, `onion.reachability`, `onion.leak_scan`, `net.ping`,
+`net.nmap`, `forensics.collect`.
+
+Runs and reports are written under `~/.ragnarok/runs/`.
+
+---
+
 ## 📋 Requirements
 
 - **OS**: Linux (Kali, Debian, Ubuntu, Arch, Fedora supported)
@@ -59,12 +119,17 @@ A comprehensive Tor anonymization and darkweb OSINT tool designed for legitimate
 - **Root Access**: Required for iptables configuration
 - **Tor**: Installed and configured
 
+For Ragnarok's network-scan step, `nmap` should also be installed
+(`sudo apt install nmap`).
+
 ### Python Dependencies
 - `rich` - Terminal formatting
 - `requests` - HTTP requests
 - `stem` - Tor controller
 - `beautifulsoup4` - HTML parsing
 - `PySocks` - SOCKS proxy support
+- `Flask` - Ragnarok web UI
+- `PyYAML` - Ragnarok playbook parsing
 
 ---
 

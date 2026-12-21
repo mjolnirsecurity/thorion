@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ragnarok
+GenericName=Security Audit, VA & Forensics Orchestrator
+Comment=Launch the Ragnarok web orchestrator (onion VA, torify, forensics, playbooks)
+Icon=security-high
+Terminal=true
+Categories=Security;Network;System;
+Keywords=tor;osint;forensics;darkweb;audit;onion;va;nuclei;nmap;
+Exec=sh -c '/usr/local/bin/ragnarok; echo; echo "[Ragnarok stopped - press Enter to close]"; read _'

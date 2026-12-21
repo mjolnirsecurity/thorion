@@ -31,10 +31,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 
-# Check for root privileges early
-if os.geteuid() != 0:
-    print("\n[!] Thorion requires root privileges. Please run with sudo.")
-    sys.exit(1)
+def require_root():
+    """Exit unless running as root. Called by privileged CLI actions.
+
+    The check lives here (not at import time) so the Tor/OSINT classes can be
+    imported and reused by the Ragnarok orchestrator without forcing every
+    importer to be root.
+    """
+    if os.geteuid() != 0:
+        print("\n[!] Thorion requires root privileges. Please run with sudo.")
+        sys.exit(1)
+
 
 # Attempt imports with fallback installation instructions
 try:
@@ -353,6 +360,8 @@ TransPort {self.config.get('tor_trans_port', TOR_TRANS_PORT)} IsolateClientAddr 
 DNSPort {self.config.get('tor_dns_port', TOR_DNS_PORT)}
 SocksPort {self.config.get('tor_socks_port', TOR_SOCKS_PORT)}
 ControlPort {self.config.get('tor_control_port', TOR_CONTROL_PORT)}
+CookieAuthentication 1
+CookieAuthFileGroupReadable 1
 
 ## Security Settings
 SafeSocks 1
@@ -376,8 +385,26 @@ AvoidDiskWrites 1
             f.write(torrc_config)
     
     def configure_dns(self):
-        """Configure DNS to use Tor."""
+        """Configure DNS to use Tor.
+
+        On systems where /etc/resolv.conf is a symlink managed by
+        systemd-resolved or NetworkManager, overwriting the target can be
+        silently reverted, defeating DNS-leak protection. Replace the symlink
+        with a real file and warn the operator so they can verify.
+        """
         dns_config = "nameserver 127.0.0.1\n"
+
+        if RESOLV_CONF.is_symlink():
+            console.print(
+                "[yellow]Warning: /etc/resolv.conf is a managed symlink "
+                "(systemd-resolved/NetworkManager). Replacing it with a static "
+                "file; verify DNS does not get reverted with the leak test.[/yellow]"
+            )
+            try:
+                RESOLV_CONF.unlink()
+            except OSError as e:
+                console.print(f"[red]Could not replace resolv.conf symlink: {e}[/red]")
+
         with open(RESOLV_CONF, 'w') as f:
             f.write(dns_config)
     
@@ -391,13 +418,98 @@ AvoidDiskWrites 1
         """Run an ip6tables command safely using argument list."""
         subprocess.run(['ip6tables'] + list(args), check=False, capture_output=True)
 
+    @staticmethod
+    def _has_nft() -> bool:
+        """Return True if nftables CLI is installed."""
+        import shutil
+        return shutil.which('nft') is not None
+
+    @staticmethod
+    def _ssh_client_ip() -> Optional[str]:
+        """Extract active SSH client IP so transparent proxy never locks out remote operators."""
+        ssh_conn = os.environ.get('SSH_CONNECTION', '').strip()
+        if ssh_conn:
+            parts = ssh_conn.split()
+            if parts:
+                try:
+                    socket.inet_aton(parts[0])
+                    return parts[0]
+                except OSError:
+                    pass
+        return None
+
+    def build_nft_ruleset(self) -> str:
+        """Build an isolated atomic nftables ruleset (`table inet thorion`).
+
+        Key properties:
+        - Isolated in its own `inet` table: never flushes Docker/UFW/host rules.
+        - Redirects Tor's VirtualAddrNetworkIPv4 (10.192.0.0/10) BEFORE bypassing
+          RFC1918 LANs so transparent .onion resolution works.
+        - Exempts the debian-tor UID BEFORE DNS/TCP redirection.
+        - Allows local/LAN SSH (and active $SSH_CONNECTION) so headless/VM
+          operators are never locked out.
+        - Drops all non-Tor IPv4/IPv6/UDP/QUIC/ICMP egress (kill switch).
+        """
+        trans_port = int(self.config.get('tor_trans_port', TOR_TRANS_PORT))
+        dns_port = int(self.config.get('tor_dns_port', TOR_DNS_PORT))
+        tor_uid = int(TOR_UID)
+
+        ssh_sources = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+        ssh_ip = self._ssh_client_ip()
+        if ssh_ip and ssh_ip not in ssh_sources:
+            ssh_sources.append(f"{ssh_ip}/32")
+        ssh_set = ", ".join(ssh_sources)
+
+        return f"""table inet thorion {{
+    chain input {{
+        type filter hook input priority 0; policy drop;
+        iif "lo" accept
+        ct state established,related accept
+        ip saddr {{ {ssh_set} }} tcp dport 22 accept
+    }}
+
+    chain output {{
+        type filter hook output priority 0; policy drop;
+        oif "lo" accept
+        ct state established,related accept
+        meta skuid {tor_uid} accept
+        ip daddr {{ 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }} accept
+        tcp dport {trans_port} accept
+        udp dport {dns_port} accept
+        tcp dport {dns_port} accept
+    }}
+
+    chain nat_output {{
+        type nat hook output priority -100; policy accept;
+        meta skuid {tor_uid} return
+        ip daddr 10.192.0.0/10 tcp flags syn / fin,syn,rst,ack redirect to :{trans_port}
+        udp dport 53 redirect to :{dns_port}
+        tcp dport 53 redirect to :{dns_port}
+        oif "lo" return
+        ip daddr {{ 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }} return
+        tcp flags syn / fin,syn,rst,ack redirect to :{trans_port}
+    }}
+}}
+"""
+
     def setup_iptables(self):
-        """Configure iptables for transparent proxy."""
+        """Configure firewall rules for transparent proxy (prefers atomic nftables)."""
+        if self._has_nft():
+            subprocess.run(['nft', 'delete', 'table', 'inet', 'thorion'],
+                           capture_output=True, check=False)
+            ruleset = self.build_nft_ruleset()
+            res = subprocess.run(['nft', '-f', '-'], input=ruleset, text=True,
+                                 capture_output=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"nftables load failed: {res.stderr.strip()}")
+            self.disable_ipv6()
+            return
+
+        # Legacy iptables fallback when nft is unavailable
         trans_port = str(self.config.get('tor_trans_port', TOR_TRANS_PORT))
         dns_port = str(self.config.get('tor_dns_port', TOR_DNS_PORT))
         tor_uid = str(TOR_UID)
 
-        # Non-Tor destinations (local networks)
         non_tor = [
             "127.0.0.0/8",
             "10.0.0.0/8",
@@ -411,47 +523,44 @@ AvoidDiskWrites 1
         self._run_iptables('-t', 'mangle', '-F')
         self._run_iptables('-X')
 
-        # Set default policies
+        # Allow loopback & established
+        self._run_iptables('-A', 'INPUT', '-i', 'lo', '-j', 'ACCEPT')
+        self._run_iptables('-A', 'OUTPUT', '-o', 'lo', '-j', 'ACCEPT')
+        self._run_iptables('-A', 'INPUT', '-m', 'state', '--state', 'ESTABLISHED,RELATED', '-j', 'ACCEPT')
+        self._run_iptables('-A', 'OUTPUT', '-m', 'state', '--state', 'ESTABLISHED,RELATED', '-j', 'ACCEPT')
+
+        # Allow LAN/management SSH so remote operators are not locked out
+        for net in non_tor:
+            self._run_iptables('-A', 'INPUT', '-s', net, '-p', 'tcp', '--dport', '22', '-j', 'ACCEPT')
+        ssh_ip = self._ssh_client_ip()
+        if ssh_ip:
+            self._run_iptables('-A', 'INPUT', '-s', ssh_ip, '-p', 'tcp', '--dport', '22', '-j', 'ACCEPT')
+
+        # Allow Tor process & local network output
+        self._run_iptables('-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'ACCEPT')
+        for net in non_tor:
+            self._run_iptables('-A', 'OUTPUT', '-d', net, '-j', 'ACCEPT')
+
+        # NAT OUTPUT: exempt Tor UID first, then redirect .onion + DNS BEFORE loopback/RFC1918 return
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'RETURN')
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-d', '10.192.0.0/10', '-p', 'tcp', '--syn', '-j', 'REDIRECT', '--to-ports', trans_port)
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'udp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-o', 'lo', '-j', 'RETURN')
+        for net in non_tor:
+            self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-d', net, '-j', 'RETURN')
+        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--syn', '-j', 'REDIRECT', '--to-ports', trans_port)
+
+        # Allow redirected traffic and drop everything else
+        self._run_iptables('-A', 'OUTPUT', '-p', 'tcp', '--dport', trans_port, '-j', 'ACCEPT')
+        self._run_iptables('-A', 'OUTPUT', '-p', 'udp', '--dport', dns_port, '-j', 'ACCEPT')
+        self._run_iptables('-A', 'OUTPUT', '-j', 'DROP')
+
+        # Flip default policies last
         self._run_iptables('-P', 'INPUT', 'DROP')
         self._run_iptables('-P', 'FORWARD', 'DROP')
         self._run_iptables('-P', 'OUTPUT', 'DROP')
 
-        # Allow loopback
-        self._run_iptables('-A', 'INPUT', '-i', 'lo', '-j', 'ACCEPT')
-        self._run_iptables('-A', 'OUTPUT', '-o', 'lo', '-j', 'ACCEPT')
-
-        # Allow established connections
-        self._run_iptables('-A', 'INPUT', '-m', 'state', '--state', 'ESTABLISHED,RELATED', '-j', 'ACCEPT')
-        self._run_iptables('-A', 'OUTPUT', '-m', 'state', '--state', 'ESTABLISHED,RELATED', '-j', 'ACCEPT')
-
-        # Allow Tor process output
-        self._run_iptables('-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'ACCEPT')
-
-        # Allow local network (non-Tor)
-        for net in non_tor:
-            self._run_iptables('-A', 'OUTPUT', '-d', net, '-j', 'ACCEPT')
-
-        # Redirect DNS to Tor
-        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'udp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
-        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--dport', '53', '-j', 'REDIRECT', '--to-ports', dns_port)
-
-        # Exclude Tor process from redirection
-        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-m', 'owner', '--uid-owner', tor_uid, '-j', 'RETURN')
-
-        # Exclude local destinations from redirection
-        for net in non_tor:
-            self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-d', net, '-j', 'RETURN')
-
-        # Redirect all TCP traffic through Tor
-        self._run_iptables('-t', 'nat', '-A', 'OUTPUT', '-p', 'tcp', '--syn', '-j', 'REDIRECT', '--to-ports', trans_port)
-
-        # Allow redirected traffic
-        self._run_iptables('-A', 'OUTPUT', '-p', 'tcp', '--dport', trans_port, '-j', 'ACCEPT')
-
-        # Drop all other traffic (kill switch)
-        self._run_iptables('-A', 'OUTPUT', '-j', 'DROP')
-
-        # Disable IPv6 to prevent leaks
         self.disable_ipv6()
     
     def disable_ipv6(self):
@@ -460,11 +569,10 @@ AvoidDiskWrites 1
                        capture_output=True, check=False)
         subprocess.run(['sysctl', '-w', 'net.ipv6.conf.default.disable_ipv6=1'],
                        capture_output=True, check=False)
-
-        # Also block IPv6 with ip6tables
-        self._run_ip6tables('-P', 'INPUT', 'DROP')
-        self._run_ip6tables('-P', 'FORWARD', 'DROP')
-        self._run_ip6tables('-P', 'OUTPUT', 'DROP')
+        if not self._has_nft():
+            self._run_ip6tables('-P', 'INPUT', 'DROP')
+            self._run_ip6tables('-P', 'FORWARD', 'DROP')
+            self._run_ip6tables('-P', 'OUTPUT', 'DROP')
 
     def enable_ipv6(self):
         """Re-enable IPv6."""
@@ -472,31 +580,41 @@ AvoidDiskWrites 1
                        capture_output=True, check=False)
         subprocess.run(['sysctl', '-w', 'net.ipv6.conf.default.disable_ipv6=0'],
                        capture_output=True, check=False)
+        if not self._has_nft():
+            self._run_ip6tables('-P', 'INPUT', 'ACCEPT')
+            self._run_ip6tables('-P', 'FORWARD', 'ACCEPT')
+            self._run_ip6tables('-P', 'OUTPUT', 'ACCEPT')
+            self._run_ip6tables('-F')
 
-        # Reset ip6tables
-        self._run_ip6tables('-P', 'INPUT', 'ACCEPT')
-        self._run_ip6tables('-P', 'FORWARD', 'ACCEPT')
-        self._run_ip6tables('-P', 'OUTPUT', 'ACCEPT')
-        self._run_ip6tables('-F')
-    
     def flush_iptables(self):
-        """Reset iptables to default."""
-        self._run_iptables('-F')
-        self._run_iptables('-t', 'nat', '-F')
-        self._run_iptables('-t', 'mangle', '-F')
-        self._run_iptables('-X')
-        self._run_iptables('-P', 'INPUT', 'ACCEPT')
-        self._run_iptables('-P', 'FORWARD', 'ACCEPT')
-        self._run_iptables('-P', 'OUTPUT', 'ACCEPT')
+        """Remove Thorion firewall rules without disturbing Docker or host tables."""
+        if self._has_nft():
+            subprocess.run(['nft', 'delete', 'table', 'inet', 'thorion'],
+                           capture_output=True, check=False)
+        else:
+            self._run_iptables('-F')
+            self._run_iptables('-t', 'nat', '-F')
+            self._run_iptables('-t', 'mangle', '-F')
+            self._run_iptables('-X')
+            self._run_iptables('-P', 'INPUT', 'ACCEPT')
+            self._run_iptables('-P', 'FORWARD', 'ACCEPT')
+            self._run_iptables('-P', 'OUTPUT', 'ACCEPT')
 
         self.enable_ipv6()
-    
+
     def start_tor_service(self):
-        """Start Tor service."""
+        """Start Tor service and wait for SocksPort to accept connections."""
         subprocess.run(['systemctl', 'stop', 'tor'], capture_output=True, check=False)
-        time.sleep(1)
+        time.sleep(0.5)
         subprocess.run(['systemctl', 'start', 'tor'], check=True)
-        time.sleep(2)
+        socks_port = int(self.config.get('tor_socks_port', TOR_SOCKS_PORT))
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            try:
+                with socket.create_connection(('127.0.0.1', socks_port), timeout=1):
+                    return
+            except OSError:
+                time.sleep(0.5)
 
     def stop_tor_service(self):
         """Stop Tor service."""
@@ -519,53 +637,68 @@ AvoidDiskWrites 1
             return False
     
     def start(self, exit_country: str = None):
-        """Start Thorion transparent proxy."""
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            console=console
-        ) as progress:
-            
-            task = progress.add_task("[cyan]Starting Thorion...", total=7)
-            
-            # Check Tor installation
-            progress.update(task, description="[cyan]Checking Tor installation...")
-            if not self.check_tor_installed():
-                self.install_tor()
-            progress.advance(task)
-            
-            # Backup configs
-            progress.update(task, description="[cyan]Backing up configurations...")
-            self.backup_configs()
-            progress.advance(task)
-            
-            # Configure torrc
-            progress.update(task, description="[cyan]Configuring Tor...")
-            self.configure_torrc(exit_country)
-            progress.advance(task)
-            
-            # Configure DNS
-            progress.update(task, description="[cyan]Configuring DNS...")
-            self.configure_dns()
-            progress.advance(task)
-            
-            # Start Tor
-            progress.update(task, description="[cyan]Starting Tor service...")
-            self.start_tor_service()
-            progress.advance(task)
-            
-            # Setup iptables
-            progress.update(task, description="[cyan]Configuring firewall rules...")
-            self.setup_iptables()
-            progress.advance(task)
-            
-            # Verify connection
-            progress.update(task, description="[cyan]Verifying Tor connection...")
-            time.sleep(3)
-            progress.advance(task)
-        
-        self.is_active = True
-        return True
+        """Start Thorion transparent proxy.
+
+        If any step fails, the network is restored (iptables flushed, configs
+        put back) before the error propagates, so a partial setup can never
+        leave the host cut off by the kill switch.
+        """
+        try:
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                console=console
+            ) as progress:
+
+                task = progress.add_task("[cyan]Starting Thorion...", total=7)
+
+                # Check Tor installation
+                progress.update(task, description="[cyan]Checking Tor installation...")
+                if not self.check_tor_installed():
+                    self.install_tor()
+                progress.advance(task)
+
+                # Backup configs
+                progress.update(task, description="[cyan]Backing up configurations...")
+                self.backup_configs()
+                progress.advance(task)
+
+                # Configure torrc
+                progress.update(task, description="[cyan]Configuring Tor...")
+                self.configure_torrc(exit_country)
+                progress.advance(task)
+
+                # Configure DNS
+                progress.update(task, description="[cyan]Configuring DNS...")
+                self.configure_dns()
+                progress.advance(task)
+
+                # Start Tor
+                progress.update(task, description="[cyan]Starting Tor service...")
+                self.start_tor_service()
+                progress.advance(task)
+
+                # Setup iptables
+                progress.update(task, description="[cyan]Configuring firewall rules...")
+                self.setup_iptables()
+                progress.advance(task)
+
+                # Verify connection
+                progress.update(task, description="[cyan]Verifying Tor connection...")
+                time.sleep(3)
+                progress.advance(task)
+
+            self.is_active = True
+            return True
+        except Exception as e:
+            console.print(f"[red]Startup failed: {e}. Restoring network...[/red]")
+            try:
+                self.flush_iptables()
+                self.restore_configs()
+            except Exception as cleanup_err:
+                console.print(f"[red]Cleanup error: {cleanup_err}[/red]")
+            self.is_active = False
+            raise
     
     def stop(self):
         """Stop Thorion transparent proxy."""
@@ -586,14 +719,12 @@ AvoidDiskWrites 1
             progress.update(task, description="[cyan]Restoring configurations...")
             self.restore_configs()
             progress.advance(task)
-            
-            # Restart network
-            progress.update(task, description="[cyan]Restarting network...")
-            result = subprocess.run(['systemctl', 'restart', 'NetworkManager'], capture_output=True, check=False)
-            if result.returncode != 0:
-                subprocess.run(['systemctl', 'restart', 'networking'], capture_output=True, check=False)
+
+            # Stop Tor service cleanly without bouncing NetworkManager (preserves SSH)
+            progress.update(task, description="[cyan]Stopping Tor service...")
+            self.stop_tor_service()
             progress.advance(task)
-            
+
             # Final cleanup
             progress.update(task, description="[cyan]Cleanup complete...")
             progress.advance(task)
@@ -606,19 +737,19 @@ class NetworkUtils:
     """Network utility functions for OSINT investigations."""
     
     @staticmethod
-    def get_public_ip() -> Tuple[str, bool]:
+    def get_public_ip(socks_port: int = TOR_SOCKS_PORT) -> Tuple[str, bool]:
         """Get current public IP and check if using Tor."""
         check_urls = [
             "https://check.torproject.org/api/ip",
             "https://api.ipify.org?format=json",
             "https://ifconfig.me/ip"
         ]
-        
+
         # Configure session for Tor SOCKS proxy
         session = requests.Session()
         session.proxies = {
-            'http': 'socks5h://127.0.0.1:9050',
-            'https': 'socks5h://127.0.0.1:9050'
+            'http': f'socks5h://127.0.0.1:{socks_port}',
+            'https': f'socks5h://127.0.0.1:{socks_port}'
         }
         
         for url in check_urls:
@@ -637,6 +768,29 @@ class NetworkUtils:
         
         return "Unable to determine", False
     
+    @staticmethod
+    def get_transparent_public_ip() -> Tuple[str, Optional[bool]]:
+        """Check public IP directly (NO SOCKS proxy) to verify transparent routing."""
+        try:
+            resp = requests.get("https://check.torproject.org/api/ip", timeout=15)
+            data = resp.json()
+            return data.get('IP', 'Unknown'), data.get('IsTor', False)
+        except Exception:
+            return "Unable to determine", None
+
+    @staticmethod
+    def is_transparent_proxy_active() -> bool:
+        """Return True if Thorion's nftables table or iptables nat REDIRECT is active."""
+        import shutil
+        if shutil.which('nft'):
+            res = subprocess.run(['nft', 'list', 'table', 'inet', 'thorion'],
+                                 capture_output=True, text=True, check=False)
+            if res.returncode == 0 and 'redirect to' in res.stdout:
+                return True
+        res = subprocess.run(['iptables', '-t', 'nat', '-S', 'OUTPUT'],
+                             capture_output=True, text=True, check=False)
+        return res.returncode == 0 and 'REDIRECT' in res.stdout
+
     @staticmethod
     def check_dns_leak() -> List[str]:
         """Check for DNS leaks."""
@@ -844,8 +998,13 @@ class OnionOSINT:
                 
                 # Find internal links for further crawling
                 if depth < max_depth:
-                    link_pattern = rf'href=["\']([^"\']*{re.escape(base_url.split("//")[1].split("/")[0])}[^"\']*)["\']'
-                    internal_links = re.findall(link_pattern, resp.text)
+                    from urllib.parse import urlparse as _urlparse
+                    base_host = _urlparse(base_url if '//' in base_url else f'//{base_url}').netloc
+                    if not base_host:
+                        internal_links = []
+                    else:
+                        link_pattern = rf'href=["\']([^"\']*{re.escape(base_host)}[^"\']*)["\']'
+                        internal_links = re.findall(link_pattern, resp.text)
                     for link in internal_links:
                         if link not in visited:
                             to_visit.append((link, depth + 1))
@@ -863,9 +1022,10 @@ class OnionOSINT:
         """Search Ahmia for .onion sites."""
         results = []
         try:
-            # Use clearnet Ahmia API
+            # Route the Ahmia query through the Tor SOCKS session so the
+            # investigator's real IP is never exposed to ahmia.fi.
             search_url = f"https://ahmia.fi/search/?q={requests.utils.quote(query)}"
-            resp = requests.get(search_url, timeout=15)
+            resp = self.requests_session.get(search_url, timeout=30)
             
             # Parse results (simplified)
             onion_links = self.extract_onion_links(resp.text)
@@ -895,7 +1055,7 @@ def display_banner():
    ╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚═╝ ╚═════╝ ╚═╝  ╚═══╝
 [/bold cyan]
 [dim]Advanced Tor OSINT Investigation Framework v{version}[/dim]
-[dim cyan]A Mjolnir Security Tool for Darkweb Investigations[/dim]
+[dim cyan]A Mjolnir Security Tool for Darkweb Investigations[/dim cyan]
 """.format(version=VERSION)
     console.print(banner)
 
@@ -973,13 +1133,12 @@ def display_status(tor_manager: TorManager):
         "IPv6 disabled" if not ipv6_leak else "IPv6 enabled"
     )
     
-    # Check transparent proxy
-    iptables_check = subprocess.run(['iptables', '-L', '-n'], capture_output=True, text=True)
-    trans_proxy = "REDIRECT" in iptables_check.stdout
+    # Check transparent proxy (nftables table inet thorion or iptables nat table)
+    trans_proxy = NetworkUtils.is_transparent_proxy_active()
     table.add_row(
         "Transparent Proxy",
         "[green]Active[/green]" if trans_proxy else "[yellow]Inactive[/yellow]",
-        "Traffic redirected through Tor" if trans_proxy else "Direct connection"
+        "nftables inet thorion active" if trans_proxy else "Direct connection"
     )
     
     console.print(table)
@@ -1015,9 +1174,12 @@ def interactive_mode(tor_manager: TorManager, config: ThorionConfig):
                 "[cyan]Exit country code (optional, e.g., us, de, nl)[/cyan]",
                 default=""
             )
-            if tor_manager.start(country if country else None):
-                console.print("\n[green]✓ Thorion transparent proxy started![/green]")
-                display_status(tor_manager)
+            try:
+                if tor_manager.start(country if country else None):
+                    console.print("\n[green]✓ Thorion transparent proxy started![/green]")
+                    display_status(tor_manager)
+            except Exception as e:
+                console.print(f"\n[red]✗ Failed to start: {e}[/red]")
         
         elif choice == "2":
             if tor_manager.stop():
@@ -1187,15 +1349,27 @@ Examples:
     parser.add_argument('--version', '-v', action='version', version=f'Thorion v{VERSION}')
     
     args = parser.parse_args()
-    
+
+    # Privileged actions (anything touching iptables, Tor service, interfaces,
+    # or the interactive menu) require root. Pure OSINT lookups do not.
+    needs_root = (
+        args.start or args.stop or args.new_identity or args.mac_random
+        or args.interactive or len(sys.argv) == 1
+    )
+    if needs_root:
+        require_root()
+
     # Initialize
     config = ThorionConfig()
     tor_manager = TorManager(config)
     
-    # Handle SIGINT
+    # Handle SIGINT: only tear down proxy if this invocation activated it
     def signal_handler(sig, frame):
-        console.print("\n[yellow]Interrupted. Cleaning up...[/yellow]")
-        tor_manager.stop()
+        if tor_manager.is_active:
+            console.print("\n[yellow]Interrupted. Stopping active proxy...[/yellow]")
+            tor_manager.stop()
+        else:
+            console.print("\n[yellow]Interrupted.[/yellow]")
         sys.exit(0)
     
     signal.signal(signal.SIGINT, signal_handler)
@@ -1206,9 +1380,13 @@ Examples:
     
     elif args.start:
         display_banner()
-        if tor_manager.start(args.country):
-            console.print("\n[green]✓ Thorion transparent proxy started![/green]")
-            display_status(tor_manager)
+        try:
+            if tor_manager.start(args.country):
+                console.print("\n[green]✓ Thorion transparent proxy started![/green]")
+                display_status(tor_manager)
+        except Exception as e:
+            console.print(f"\n[red]✗ Failed to start: {e}[/red]")
+            sys.exit(1)
     
     elif args.stop:
         display_banner()

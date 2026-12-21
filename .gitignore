@@ -4,3 +4,11 @@
 !.dev.vars.example
 .env*
 !.env.example
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
